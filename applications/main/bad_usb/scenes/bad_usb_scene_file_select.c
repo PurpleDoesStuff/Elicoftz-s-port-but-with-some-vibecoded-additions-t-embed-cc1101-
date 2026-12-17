@@ -20,10 +20,7 @@ static bool bad_usb_file_select(BadUsbApp* bad_usb) {
 void bad_usb_scene_file_select_on_enter(void* context) {
     BadUsbApp* bad_usb = context;
 
-    if(bad_usb->bad_usb_script) {
-        bad_usb_script_close(bad_usb->bad_usb_script);
-        bad_usb->bad_usb_script = NULL;
-    }
+    bad_usb_app_close_script_async(bad_usb);
 
     if(bad_usb_file_select(bad_usb)) {
         scene_manager_set_scene_state(bad_usb->scene_manager, BadUsbSceneWork, true);

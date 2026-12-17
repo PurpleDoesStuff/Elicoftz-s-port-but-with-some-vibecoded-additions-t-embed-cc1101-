@@ -767,6 +767,36 @@ void bad_usb_script_close(BadUsbScript* bad_usb) {
     free(bad_usb);
 }
 
+static int32_t bad_usb_script_closer_thread(void* context) {
+    BadUsbScript* bad_usb = context;
+    // WorkerEvtEnd was already signaled by bad_usb_script_close_async() before
+    // this helper was started. This join only waits on the worker's own
+    // teardown (closing the script file, deiniting the active HID/BLE
+    // backend) — off the caller's thread, so a stall in there can't freeze
+    // the GUI.
+    furi_thread_join(bad_usb->thread);
+    furi_thread_free(bad_usb->thread);
+    furi_string_free(bad_usb->file_path);
+    free(bad_usb);
+    return 0;
+}
+
+FuriThread* bad_usb_script_close_async(BadUsbScript* bad_usb) {
+    furi_assert(bad_usb);
+    furi_thread_flags_set(furi_thread_get_id(bad_usb->thread), WorkerEvtEnd);
+
+    FuriThread* closer =
+        furi_thread_alloc_ex("BadUsbCloser", 1024, bad_usb_script_closer_thread, bad_usb);
+    furi_thread_start(closer);
+    return closer;
+}
+
+void bad_usb_script_reap_async(FuriThread* closing_thread) {
+    if(!closing_thread) return;
+    furi_thread_join(closing_thread);
+    furi_thread_free(closing_thread);
+}
+
 void bad_usb_script_set_keyboard_layout(BadUsbScript* bad_usb, FuriString* layout_path) {
     furi_assert(bad_usb);
 

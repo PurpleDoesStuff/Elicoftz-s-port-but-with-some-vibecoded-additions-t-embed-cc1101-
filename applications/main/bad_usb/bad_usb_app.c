@@ -101,6 +101,19 @@ static void bad_usb_save_settings(BadUsbApp* app) {
     furi_record_close(RECORD_STORAGE);
 }
 
+void bad_usb_app_close_script_async(BadUsbApp* app) {
+    if(!app->bad_usb_script) return;
+    // Reap any previous in-flight close first so we never accumulate more
+    // than one helper thread. By the time a new close is requested, the
+    // previous one has almost always already finished, so this is normally
+    // instant; it only blocks if two closes happen in very quick succession
+    // and the first is still stuck, which is a much narrower window than the
+    // original bug.
+    bad_usb_script_reap_async(app->closing_thread);
+    app->closing_thread = bad_usb_script_close_async(app->bad_usb_script);
+    app->bad_usb_script = NULL;
+}
+
 void bad_usb_set_interface(BadUsbApp* app, BadUsbHidInterface interface) {
     if((interface == BadUsbHidInterfaceUsb) &&
        (!bad_usb_hid_supports_usb() || furi_hal_usb_is_locked())) {
@@ -117,6 +130,7 @@ BadUsbApp* bad_usb_app_alloc(char* arg) {
     BadUsbApp* app = malloc(sizeof(BadUsbApp));
 
     app->bad_usb_script = NULL;
+    app->closing_thread = NULL;
 
     app->file_path = furi_string_alloc();
     app->keyboard_layout = furi_string_alloc();
@@ -196,10 +210,7 @@ BadUsbApp* bad_usb_app_alloc(char* arg) {
 void bad_usb_app_free(BadUsbApp* app) {
     furi_assert(app);
 
-    if(app->bad_usb_script) {
-        bad_usb_script_close(app->bad_usb_script);
-        app->bad_usb_script = NULL;
-    }
+    bad_usb_app_close_script_async(app);
 
     // Views
     view_dispatcher_remove_view(app->view_dispatcher, BadUsbAppViewWork);
@@ -241,6 +252,15 @@ void bad_usb_app_free(BadUsbApp* app) {
     if(app->usb_if_prev) {
         furi_check(furi_hal_usb_set_config(app->usb_if_prev, NULL));
     }
+
+    // Whatever is left in app->closing_thread at this point — either a
+    // helper just started above (script was still open) or one left over
+    // from an earlier close (script was already closed, e.g. user pressed
+    // Back) — must be reaped here or its FuriThread handle leaks. Blocking
+    // here is fine: this is final app teardown, not a mid-navigation UI
+    // freeze, and by now the helper has almost always already finished.
+    bad_usb_script_reap_async(app->closing_thread);
+    app->closing_thread = NULL;
 
     free(app);
 }

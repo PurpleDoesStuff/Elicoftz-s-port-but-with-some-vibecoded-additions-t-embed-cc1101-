@@ -17,8 +17,7 @@ bool bad_usb_scene_work_on_event(void* context, SceneManagerEvent event) {
     if(event.type == SceneManagerEventTypeCustom) {
         if(event.event == InputKeyLeft) {
             if(bad_usb_view_is_idle_state(app->bad_usb_view)) {
-                bad_usb_script_close(app->bad_usb_script);
-                app->bad_usb_script = NULL;
+                bad_usb_app_close_script_async(app);
 
                 scene_manager_set_scene_state(app->scene_manager, BadUsbSceneConfig, 0);
                 scene_manager_next_scene(app->scene_manager, BadUsbSceneConfig);
@@ -37,7 +36,7 @@ bool bad_usb_scene_work_on_event(void* context, SceneManagerEvent event) {
                     app,
                     app->interface == BadUsbHidInterfaceBle ? BadUsbHidInterfaceUsb :
                                                               BadUsbHidInterfaceBle);
-                bad_usb_script_close(app->bad_usb_script);
+                bad_usb_app_close_script_async(app);
                 app->bad_usb_script = bad_usb_script_open(
                     app->file_path, &app->interface, &app->script_hid_cfg, false);
                 bad_usb_script_set_keyboard_layout(app->bad_usb_script, app->keyboard_layout);

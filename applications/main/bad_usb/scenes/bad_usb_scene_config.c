@@ -185,10 +185,7 @@ bool bad_usb_scene_config_on_event(void* context, SceneManagerEvent event) {
         if(event.event == ConfigIndexRunRecent) {
             FuriString* recent = furi_string_alloc();
             if(bad_usb_recent_path_read(recent)) {
-                if(bad_usb->bad_usb_script) {
-                    bad_usb_script_close(bad_usb->bad_usb_script);
-                    bad_usb->bad_usb_script = NULL;
-                }
+                bad_usb_app_close_script_async(bad_usb);
                 furi_string_set(bad_usb->file_path, recent);
                 scene_manager_set_scene_state(bad_usb->scene_manager, BadUsbSceneWork, true);
                 scene_manager_next_scene(bad_usb->scene_manager, BadUsbScenePreview);
