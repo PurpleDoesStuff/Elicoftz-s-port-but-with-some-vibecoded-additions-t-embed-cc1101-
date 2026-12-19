@@ -1,0 +1,15 @@
+App(
+    appid="sci_calc",
+    name="Sci Calc",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="sci_calc_app",
+    cdefines=["APP_SCI_CALC"],
+    requires=["gui"],
+    stack_size=3 * 1024,
+    order=90,
+    fap_icon="icon.png",
+    fap_category="Tools",
+    fap_author="Claude",
+    fap_version="1.0",
+    fap_description="Scientific calculator: expressions, functions, numeric integrals and function graphing.",
+)
