@@ -125,6 +125,8 @@ if _board == "lilygo_t_embed_cc1101":
     # PMKID capture + probe-request flood menu app, built on the same WiFi HAL
     # as wlan_app/wardriving.
     APPS.append("marauder")
+    # External SX1262 / SX1276 (RFM95) LoRa module on the Qwiic or SPI pins.
+    APPS.append("lora_app")
     if not _release_build:
         # Dual Boot validates the dynamic multiboot layout at runtime.
         APPS.append("dualboot")
