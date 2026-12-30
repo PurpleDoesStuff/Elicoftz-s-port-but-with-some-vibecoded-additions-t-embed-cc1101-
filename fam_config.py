@@ -55,6 +55,8 @@ APPS = [
     "wlan",
     "wifi",
     "wlan_prepare",
+    "wifi_filter",
+    "wifi_filter_service",
     "ota_updater",
     "streaming",
     "nrf24",

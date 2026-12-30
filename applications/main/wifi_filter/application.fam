@@ -1,0 +1,12 @@
+App(
+    appid="wifi_filter",
+    name="WiFi Filter",
+    apptype=FlipperAppType.MENUEXTERNAL,
+    entry_point="wifi_filter_app",
+    requires=["wifi_filter_service"],
+    stack_size=8 * 1024,
+    icon="A_WifiFilter_14",
+    # Right after the WiFi app (order=67) on the Main Menu.
+    order=68,
+    fap_libs=["assets"],
+)
