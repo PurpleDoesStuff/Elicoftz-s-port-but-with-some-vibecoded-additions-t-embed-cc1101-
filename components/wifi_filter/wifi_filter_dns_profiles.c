@@ -120,18 +120,18 @@ bool wifi_filter_dns_profile_save(const WifiFilterDnsProfile* profile) {
         stream_write_format(
             s,
             "primary=%u.%u.%u.%u\n",
-            (profile->primary_ip >> 24) & 0xff,
-            (profile->primary_ip >> 16) & 0xff,
-            (profile->primary_ip >> 8) & 0xff,
-            profile->primary_ip & 0xff);
+            (unsigned)((profile->primary_ip >> 24) & 0xff),
+            (unsigned)((profile->primary_ip >> 16) & 0xff),
+            (unsigned)((profile->primary_ip >> 8) & 0xff),
+            (unsigned)(profile->primary_ip & 0xff));
         if(profile->secondary_ip) {
             stream_write_format(
                 s,
                 "secondary=%u.%u.%u.%u\n",
-                (profile->secondary_ip >> 24) & 0xff,
-                (profile->secondary_ip >> 16) & 0xff,
-                (profile->secondary_ip >> 8) & 0xff,
-                profile->secondary_ip & 0xff);
+                (unsigned)((profile->secondary_ip >> 24) & 0xff),
+                (unsigned)((profile->secondary_ip >> 16) & 0xff),
+                (unsigned)((profile->secondary_ip >> 8) & 0xff),
+                (unsigned)(profile->secondary_ip & 0xff));
         }
         if(profile->hostname[0]) stream_write_format(s, "hostname=%s\n", profile->hostname);
         ok = true;
