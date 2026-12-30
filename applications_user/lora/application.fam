@@ -1,0 +1,12 @@
+App(
+    appid="lora_app",
+    name="LoRa",
+    apptype=FlipperAppType.MENUEXTERNAL,
+    entry_point="lora_app",
+    requires=["gui", "storage"],
+    stack_size=8 * 1024,
+    icon="A_Sub1ghz_14",
+    order=67,
+    fap_libs=["assets"],
+    fap_category="Sub-GHz",
+)
