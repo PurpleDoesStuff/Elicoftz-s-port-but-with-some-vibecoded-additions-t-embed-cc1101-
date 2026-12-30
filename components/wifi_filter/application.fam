@@ -1,0 +1,12 @@
+App(
+    appid="wifi_filter_service",
+    name="WifiFilterSrv",
+    apptype=FlipperAppType.SERVICE,
+    entry_point="wifi_filter_srv",
+    # Only needs /ext access for its config/profile/blocklist files -- it
+    # manages the WiFi radio itself via wlan_hal (suspend/resume), the same
+    # way Evil Portal does, so it does NOT require the "wifi" service/record.
+    requires=["storage"],
+    stack_size=4 * 1024,
+    order=48,
+)

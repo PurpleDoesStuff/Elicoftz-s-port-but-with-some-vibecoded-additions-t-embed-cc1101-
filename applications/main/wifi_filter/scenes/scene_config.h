@@ -1,0 +1,7 @@
+ADD_SCENE(wifi_filter_app, menu, Menu)
+ADD_SCENE(wifi_filter_app, status, Status)
+ADD_SCENE(wifi_filter_app, clients, Clients)
+ADD_SCENE(wifi_filter_app, client_action, ClientAction)
+ADD_SCENE(wifi_filter_app, dns_log, DnsLog)
+ADD_SCENE(wifi_filter_app, settings, Settings)
+ADD_SCENE(wifi_filter_app, settings_text_input, SettingsTextInput)

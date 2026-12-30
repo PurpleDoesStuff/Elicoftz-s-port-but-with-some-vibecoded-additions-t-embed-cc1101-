@@ -1,0 +1,23 @@
+idf_component_register(
+    SRCS
+        "wifi_filter_config.c"
+        "wifi_filter_dns_profiles.c"
+        "wifi_filter_blocklist.c"
+        "wifi_filter_bridge.c"
+        "wifi_filter_watchdog.c"
+        "wifi_filter_dns.c"
+        "wifi_filter_service.c"
+    INCLUDE_DIRS "."
+    REQUIRES
+        furi
+        toolbox
+        storage
+        wifi
+        esp_http_client
+        esp_wifi
+        esp_netif
+        esp_event
+        esp-tls
+        mbedtls
+        lwip
+)
