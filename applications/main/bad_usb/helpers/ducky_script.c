@@ -753,7 +753,21 @@ BadUsbScript* bad_usb_script_open(
     bad_usb->load_id_cfg = load_id_cfg;
     bad_usb->hid = bad_usb_hid_get_interface(*bad_usb->interface);
 
-    bad_usb->thread = furi_thread_alloc_ex("BadUsbWorker", 4096, bad_usb_worker, bad_usb);
+    /* 4096 is the original Flipper-hardware sizing (ARM Cortex-M, small stack
+     * frames). On this ESP32-S3/Xtensa port the same worker call chain --
+     * storage_file_read() for the script, FuriString line parsing, the
+     * ducky_fnc_* dispatch table, then into either the TinyUSB HID backend
+     * or the BLE HID/NimBLE GATT path depending on BadUsbHidInterface --
+     * carries noticeably larger per-frame overhead (register-window
+     * spilling), the same class of margin that genuinely overflowed a 4KB
+     * worker stack for bruce_js_app on this exact board (see that app's
+     * own application.fam comment: a real hardware "Guru Meditation ...
+     * <-CORRUPTED" crash, the signature of stack corruption). Doubled here
+     * pre-emptively for the same reason, still internal RAM (not PSRAM):
+     * this worker calls into USB/BLE HID drivers, which this port treats
+     * like any other flash/NVS-adjacent driver path that must not run off
+     * a PSRAM stack. */
+    bad_usb->thread = furi_thread_alloc_ex("BadUsbWorker", 8192, bad_usb_worker, bad_usb);
     furi_thread_start(bad_usb->thread);
     return bad_usb;
 } //-V773
