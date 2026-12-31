@@ -312,8 +312,15 @@ void furi_hal_rtc_deinit_early(void) {
 }
 
 void furi_hal_rtc_init(void) {
-    /* ESP32 has no Flipper backup registers for locale preferences. NVS is
-     * initialized immediately before this call, so restore their equivalent. */
+    /* ESP32 has no Flipper backup registers for locale preferences; this is
+     * restored from storage instead (see furi_hal_rtc_reload_locale()'s own
+     * comment in the header for why this first attempt, here, almost always
+     * misses the real saved file and loads defaults instead). */
+    furi_hal_rtc_load_locale();
+    furi_hal_rtc_apply_timezone();
+}
+
+void furi_hal_rtc_reload_locale(void) {
     furi_hal_rtc_load_locale();
     furi_hal_rtc_apply_timezone();
 }

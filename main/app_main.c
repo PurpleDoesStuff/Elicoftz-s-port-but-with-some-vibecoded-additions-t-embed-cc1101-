@@ -256,6 +256,15 @@ void app_main(void) {
             // record here waits for that point and loads settings before desktop starts.
             momentum_settings_load();
             name_generator_set_prefix_after(momentum_settings.file_naming_prefix_after);
+            // furi_hal_rtc_init() (called from furi_hal_init() above, before this loop
+            // even starts) already tried to load locale settings (12h/24h, date format,
+            // units, timezone) -- but at that point no service thread exists yet, so the
+            // SD-backed "/int/.locale.settings" file was never actually reachable and it
+            // silently fell back to defaults. Storage is guaranteed mounted by this point
+            // (momentum_settings_load() just blocked on it), so redo that load now and
+            // apply whatever was really saved, instead of leaving the pre-boot default
+            // (24h, etc.) in place until the user changes it again this session.
+            furi_hal_rtc_reload_locale();
             /* Do not scan and decode a complete SD asset pack on the boot
              * thread. On ESP32 this can take seconds and consumes PSRAM while
              * the desktop is still black; the same pressure makes SD FAPs

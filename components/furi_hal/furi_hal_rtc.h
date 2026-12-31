@@ -73,6 +73,15 @@ typedef enum {
 void furi_hal_rtc_init_early(void);
 void furi_hal_rtc_deinit_early(void);
 void furi_hal_rtc_init(void);
+/** Re-read locale settings (time/date format, units, timezone) from storage
+ * and re-apply the timezone. furi_hal_rtc_init() loads these once, before
+ * any service thread (including Storage) has started, so "/int/..." (which
+ * this port maps onto the SD card, see saved_struct.c) isn't mounted yet and
+ * that first load silently falls back to an empty NVS slot -- meaning the
+ * real saved file is skipped on every single boot, not just the first one.
+ * Call this once Storage is confirmed up (see main/app_main.c, right after
+ * momentum_settings_load()) to pick up what was actually saved. */
+void furi_hal_rtc_reload_locale(void);
 void furi_hal_rtc_prepare_for_shutdown(void);
 void furi_hal_rtc_sync_shadow(void);
 void furi_hal_rtc_reset_registers(void);
