@@ -138,10 +138,10 @@ bool wifi_filter_config_save(const WifiFilterConfig* cfg) {
         stream_write_format(
             s,
             "gateway_ip=%u.%u.%u.%u\n",
-            (cfg->gateway_ip >> 24) & 0xff,
-            (cfg->gateway_ip >> 16) & 0xff,
-            (cfg->gateway_ip >> 8) & 0xff,
-            cfg->gateway_ip & 0xff);
+            (unsigned)((cfg->gateway_ip >> 24) & 0xff),
+            (unsigned)((cfg->gateway_ip >> 16) & 0xff),
+            (unsigned)((cfg->gateway_ip >> 8) & 0xff),
+            (unsigned)(cfg->gateway_ip & 0xff));
         stream_write_format(s, "dns_profile=%s\n", cfg->dns_profile);
         stream_write_format(s, "dns_use_dot=%d\n", cfg->dns_use_dot ? 1 : 0);
         stream_write_format(s, "sta_mac_mode=%d\n", (int)cfg->sta_mac_mode);

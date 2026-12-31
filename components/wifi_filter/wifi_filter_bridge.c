@@ -8,7 +8,6 @@
 #include <esp_netif.h>
 #include <esp_log.h>
 #include <esp_random.h>
-#include <dhcpserver/dhcpserver.h>
 
 #include <furi.h>
 #include <storage/storage.h>
@@ -22,6 +21,11 @@
 #define MAC_LIST_MAX 32
 #define MAC_BAN_PATH  "/ext/wifi/wifi_filter_mac_ban.txt"
 #define MAC_ALLOW_PATH "/ext/wifi/wifi_filter_mac_allow.txt"
+
+// Matches WifiFilterConfig.max_clients' documented 1..8 range (wifi_filter_config.h)
+// and wifi_filter.h's WIFI_FILTER_MAX_CLIENTS_REPORTED -- kept as its own
+// constant here so this file doesn't need to include wifi_filter.h.
+#define BRIDGE_CLIENTS_MAX 8
 
 static WifiFilterConfig s_cfg;
 static bool s_cfg_valid = false;
@@ -491,17 +495,25 @@ uint16_t wifi_filter_bridge_list_clients(WifiFilterBridgeClient* out, uint16_t m
     wifi_sta_list_t sta_list;
     if(esp_wifi_ap_get_sta_list(&sta_list) != ESP_OK) return 0;
 
-    uint16_t n = 0;
-    for(int i = 0; i < sta_list.num && n < max_out; i++) {
-        memcpy(out[n].mac, sta_list.sta[i].mac, 6);
-        out[n].hostname[0] = '\0'; // ESP-IDF's dhcps doesn't expose Option-12 hostnames
-        ip4_addr_t ip4 = {0};
-        if(dhcp_search_ip_on_mac(sta_list.sta[i].mac, &ip4) == ESP_OK) {
-            out[n].ip_be = ip4.addr;
-        } else {
-            out[n].ip_be = 0;
-        }
-        n++;
+    uint16_t n = (uint16_t)sta_list.num;
+    if(n > max_out) n = max_out;
+    if(n == 0) return 0;
+
+    // esp_netif's own public helper, not lwIP's internal dhcps_t* API (which
+    // needs a handle this module doesn't have) -- fill in .mac for every
+    // client up front, then one batched lookup fills in .ip for each.
+    if(n > BRIDGE_CLIENTS_MAX) n = BRIDGE_CLIENTS_MAX; // bounds the stack array below
+    esp_netif_pair_mac_ip_t pairs[BRIDGE_CLIENTS_MAX];
+    for(uint16_t i = 0; i < n; i++) {
+        memcpy(pairs[i].mac, sta_list.sta[i].mac, 6);
+    }
+    bool have_ips = s_ap_netif &&
+                    esp_netif_dhcps_get_clients_by_mac(s_ap_netif, n, pairs) == ESP_OK;
+
+    for(uint16_t i = 0; i < n; i++) {
+        memcpy(out[i].mac, sta_list.sta[i].mac, 6);
+        out[i].hostname[0] = '\0'; // ESP-IDF's dhcps doesn't expose Option-12 hostnames
+        out[i].ip_be = have_ips ? pairs[i].ip.addr : 0;
     }
     return n;
 }
