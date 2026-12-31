@@ -10,6 +10,7 @@
 #include <esp_heap_caps.h>
 #include <esp_rom_uart.h>
 #include <esp_ota_ops.h>
+#include <stdint.h>
 
 static const char* TAG = "Main";
 
@@ -128,6 +129,82 @@ static void furi_log_esp_callback(const uint8_t* data, size_t size, void* contex
     }
 }
 
+/* Heap health monitor: this port's internal DRAM is shared by WiFi, BT, and
+ * every service/app that still needs an internal-RAM stack (flash/NVS writes
+ * can't run from a PSRAM stack, see furi_thread_alloc_ex_psram's own doc
+ * comment), while PSRAM soaks up almost everything else (see
+ * sdkconfig.defaults.esp32s3's CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256 and
+ * friends). That leaves internal DRAM exhaustion/fragmentation as the most
+ * likely single cause of an unexplained crash on this board -- a failed
+ * internal allocation deep inside a WiFi/BT driver call usually doesn't
+ * surface as a clean error, it surfaces as a hard-to-reproduce Guru
+ * Meditation crash with no obvious culprit in whatever app happened to be
+ * open at the time.
+ *
+ * This doesn't prevent that crash by itself -- it exists so the serial log
+ * leading up to one actually says "internal RAM was critically low" instead
+ * of leaving a bare backtrace to guess from. */
+#define HEAP_MONITOR_INTERVAL_MS 5000
+#define HEAP_MONITOR_INTERNAL_LOW_BYTES (24 * 1024)
+#define HEAP_MONITOR_INTERNAL_FRAG_BYTES (8 * 1024)
+#define HEAP_MONITOR_DROP_BYTES (16 * 1024)
+
+static int32_t heap_monitor_task(void* context) {
+    UNUSED(context);
+    size_t last_internal_free = SIZE_MAX;
+
+    while(true) {
+        size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        size_t internal_largest =
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        size_t spiram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+
+        bool low = internal_free < HEAP_MONITOR_INTERNAL_LOW_BYTES;
+        bool fragmented = !low && internal_largest < HEAP_MONITOR_INTERNAL_FRAG_BYTES;
+
+        if(low || fragmented) {
+            ESP_LOGW(
+                TAG,
+                "Internal RAM %s: free=%u largest_block=%u (spiram_free=%u) -- a crash "
+                "around now is likely memory pressure, not a bug in whatever app is open",
+                low ? "LOW" : "FRAGMENTED",
+                (unsigned)internal_free,
+                (unsigned)internal_largest,
+                (unsigned)spiram_free);
+        } else if(
+            last_internal_free != SIZE_MAX &&
+            last_internal_free > internal_free &&
+            (last_internal_free - internal_free) > HEAP_MONITOR_DROP_BYTES) {
+            // A sudden big drop between polls is worth a note even while still
+            // above the hard threshold -- it's often the leak/burst that the
+            // "LOW"/"FRAGMENTED" warning above only catches a few polls later.
+            ESP_LOGI(
+                TAG,
+                "Internal RAM dropped %u -> %u (largest_block=%u, spiram_free=%u)",
+                (unsigned)last_internal_free,
+                (unsigned)internal_free,
+                (unsigned)internal_largest,
+                (unsigned)spiram_free);
+        }
+
+        last_internal_free = internal_free;
+        furi_delay_ms(HEAP_MONITOR_INTERVAL_MS);
+    }
+
+    return 0;
+}
+
+/* Runs for the lifetime of the firmware, same pattern as furi_background()
+ * itself -- never joined or freed. Its own stack lives in PSRAM
+ * (furi_thread_alloc_ex_psram): this task only reads heap stats and logs
+ * over UART, it never touches flash/NVS, so it's safe there and costs the
+ * scarce internal heap nothing. */
+static void heap_monitor_start(void) {
+    FuriThread* thread = furi_thread_alloc_ex_psram("HeapMonitor", 2048, heap_monitor_task, NULL);
+    furi_thread_set_appid(thread, "heap_monitor");
+    furi_thread_start(thread);
+}
+
 void app_main(void) {
     ESP_LOGI(TAG, "Starting Furi Core on ESP32...");
 
@@ -205,6 +282,8 @@ void app_main(void) {
     if(esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
         ESP_LOGI(TAG, "OTA image passed startup and is marked valid");
     }
+
+    heap_monitor_start();
 
     // This blocks forever (thread scrubber)
     furi_background();
