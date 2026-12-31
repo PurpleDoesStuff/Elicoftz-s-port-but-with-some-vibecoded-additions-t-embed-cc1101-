@@ -325,10 +325,17 @@ static void preview_show(BadUsbApp* app) {
         app->widget, GuiButtonTypeLeft, "Prev", preview_button_cb, app);
     widget_add_button_element(
         app->widget, GuiButtonTypeCenter, "Next", preview_button_cb, app);
-    if(!s_preview.error_line && !s_preview.layout_error_line && s_preview.layout_ok) {
-        widget_add_button_element(
-            app->widget, GuiButtonTypeRight, "Continue", preview_button_cb, app);
-    }
+    /* Always offer Continue, even when the preview's own line/layout checker
+     * flagged something -- this validator is a heuristic (it doesn't know
+     * every valid Ducky construct or every real keyboard layout quirk), not
+     * the actual interpreter, so a script it can't fully vouch for may well
+     * still run fine. The actual worker (ducky_script.c) has its own
+     * independent error handling and keyboard-layout fallback (defaults to
+     * the US ASCII map if the layout file can't be read), so it's safe to
+     * let the user decide rather than hard-blocking here on a possibly
+     * overcautious or simply wrong preview check. */
+    widget_add_button_element(
+        app->widget, GuiButtonTypeRight, "Continue", preview_button_cb, app);
     view_dispatcher_switch_to_view(app->view_dispatcher, BadUsbAppViewWidget);
 }
 
@@ -351,7 +358,9 @@ bool bad_usb_scene_preview_on_event(void* context, SceneManagerEvent event) {
         preview_show(app);
         return true;
     }
-    if(event.event == PreviewEventContinue && !s_preview.error_line) {
+    if(event.event == PreviewEventContinue) {
+        // See preview_show()'s Continue button comment: the checker's flags
+        // don't block running, they're shown as a heads-up only.
         scene_manager_next_scene(app->scene_manager, BadUsbSceneWork);
         return true;
     }
