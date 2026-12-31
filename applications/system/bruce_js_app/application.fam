@@ -1,6 +1,6 @@
 App(
     appid="bruce_js_app",
-    name="Bruce JS",
+    name="Bruce JS Interpreter",
     apptype=FlipperAppType.MENUEXTERNAL,
     entry_point="bruce_js_app",
     # Was 4KB, sized for Phase 1's trivial "40+2" test script and never
