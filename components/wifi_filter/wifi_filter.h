@@ -19,6 +19,7 @@
  * global WiFi toggle (see components/wifi/wifi_service.c). */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "wifi_filter_config.h"
 

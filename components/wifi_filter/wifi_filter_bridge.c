@@ -8,6 +8,7 @@
 #include <esp_netif.h>
 #include <esp_log.h>
 #include <esp_random.h>
+#include <lwip/sockets.h> // htonl
 
 #include <furi.h>
 #include <storage/storage.h>
