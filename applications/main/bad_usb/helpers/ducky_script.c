@@ -448,7 +448,8 @@ static int32_t bad_usb_worker(void* context) {
     int32_t delay_val = 0;
 
     FURI_LOG_I(WORKER_TAG, "Init");
-    File* script_file = storage_file_alloc(furi_record_open(RECORD_STORAGE));
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* script_file = storage_file_alloc(storage);
     bad_usb->line = furi_string_alloc();
     bad_usb->line_prev = furi_string_alloc();
     bad_usb->string_print = furi_string_alloc();
@@ -714,11 +715,13 @@ static int32_t bad_usb_worker(void* context) {
         }
     }
 
+    bad_usb->hid->release_all(bad_usb->hid_inst);
     bad_usb->hid->set_state_callback(bad_usb->hid_inst, NULL, NULL);
     bad_usb->hid->deinit(bad_usb->hid_inst);
 
     storage_file_close(script_file);
     storage_file_free(script_file);
+    furi_record_close(RECORD_STORAGE);
     furi_string_free(bad_usb->line);
     furi_string_free(bad_usb->line_prev);
     furi_string_free(bad_usb->string_print);
@@ -741,7 +744,7 @@ BadUsbScript* bad_usb_script_open(
     bool load_id_cfg) {
     furi_assert(file_path);
 
-    BadUsbScript* bad_usb = malloc(sizeof(BadUsbScript));
+    BadUsbScript* bad_usb = calloc(1, sizeof(BadUsbScript));
     bad_usb->file_path = furi_string_alloc();
     furi_string_set(bad_usb->file_path, file_path);
     bad_usb_script_set_default_keyboard_layout(bad_usb);
@@ -819,7 +822,8 @@ void bad_usb_script_set_keyboard_layout(BadUsbScript* bad_usb, FuriString* layou
         return;
     }
 
-    File* layout_file = storage_file_alloc(furi_record_open(RECORD_STORAGE));
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    File* layout_file = storage_file_alloc(storage);
     if(!furi_string_empty(layout_path)) { //-V1051
         if(storage_file_open(
                layout_file, furi_string_get_cstr(layout_path), FSAM_READ, FSOM_OPEN_EXISTING)) {
@@ -833,6 +837,7 @@ void bad_usb_script_set_keyboard_layout(BadUsbScript* bad_usb, FuriString* layou
         bad_usb_script_set_default_keyboard_layout(bad_usb);
     }
     storage_file_free(layout_file);
+    furi_record_close(RECORD_STORAGE);
 }
 
 void bad_usb_script_start_stop(BadUsbScript* bad_usb) {
