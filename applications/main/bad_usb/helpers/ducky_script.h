@@ -61,11 +61,26 @@ FuriThread* bad_usb_script_close_async(BadUsbScript* bad_usb);
 
 /**
  * Join and free a FuriThread* previously returned by
- * bad_usb_script_close_async(), if it has already finished or you are in a
- * context where blocking briefly is acceptable (e.g. app teardown). Safe to
- * call with NULL.
+ * bad_usb_script_close_async(), waiting up to timeout_ms for it to finish.
+ * Safe to call with NULL (returns true immediately).
+ *
+ * The worker's teardown this waits on can itself call into the BT service
+ * (hid_ble_deinit -> bt_disconnect()/bt_profile_restore_default()), which
+ * waits with no timeout of its own for the BT service's worker thread to
+ * answer. If that thread is ever wedged, the close can hang forever -- so
+ * this function bounds the wait instead of joining unconditionally.
+ *
+ * Returns true if the thread had already finished and was joined and freed.
+ * Returns false if it was still running after timeout_ms: in that case
+ * nothing is joined or freed, and the FuriThread* is abandoned (its TCB and
+ * the worker's own stack leak) rather than risk blocking the caller
+ * forever. That tradeoff only matters in this rare, already-abnormal case;
+ * letting it block here would freeze whatever called this, often the main
+ * GUI/view-dispatcher thread during app exit (the original bug this is
+ * fixing: pressing Back after a script finished or was stopped and the
+ * whole app seeming to freeze instead of returning to the menu).
  */
-void bad_usb_script_reap_async(FuriThread* closing_thread);
+bool bad_usb_script_reap_async(FuriThread* closing_thread, uint32_t timeout_ms);
 
 void bad_usb_script_set_keyboard_layout(BadUsbScript* bad_usb, FuriString* layout_path);
 

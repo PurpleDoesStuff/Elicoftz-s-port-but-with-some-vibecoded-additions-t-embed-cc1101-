@@ -106,10 +106,12 @@ void bad_usb_app_close_script_async(BadUsbApp* app) {
     // Reap any previous in-flight close first so we never accumulate more
     // than one helper thread. By the time a new close is requested, the
     // previous one has almost always already finished, so this is normally
-    // instant; it only blocks if two closes happen in very quick succession
-    // and the first is still stuck, which is a much narrower window than the
-    // original bug.
-    bad_usb_script_reap_async(app->closing_thread);
+    // instant. Bounded to 500ms: if a prior close is genuinely wedged (BLE
+    // teardown stuck waiting on the BT service, see
+    // bad_usb_script_reap_async()'s header comment), its FuriThread* is
+    // abandoned here rather than blocking this (GUI/view-dispatcher) call
+    // indefinitely.
+    bad_usb_script_reap_async(app->closing_thread, 500);
     app->closing_thread = bad_usb_script_close_async(app->bad_usb_script);
     app->bad_usb_script = NULL;
 }
@@ -249,8 +251,17 @@ void bad_usb_app_free(BadUsbApp* app) {
     furi_string_free(app->file_path);
     furi_string_free(app->keyboard_layout);
 
-    // Let the worker finish HID teardown before restoring the previous USB interface.
-    bad_usb_script_reap_async(app->closing_thread);
+    // Let the worker finish HID teardown before restoring the previous USB
+    // interface. Bounded to 2000ms: this is the exact call that used to hang
+    // the whole app on exit ("press Back, freezes instead of going back")
+    // whenever BLE teardown got stuck waiting on the BT service with no
+    // timeout of its own (hid_ble_deinit() -> bt_disconnect()/
+    // bt_profile_restore_default(), see bad_usb_script_reap_async()'s header
+    // comment). If it's still not done after 2s, proceed anyway rather than
+    // freeze here indefinitely -- restoring app->usb_if_prev while that
+    // teardown is still mid-flight in the rare wedged case is a smaller risk
+    // than never returning control to the user at all.
+    bad_usb_script_reap_async(app->closing_thread, 2000);
     app->closing_thread = NULL;
 
     if(app->usb_if_prev) {

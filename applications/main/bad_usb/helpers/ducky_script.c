@@ -808,10 +808,24 @@ FuriThread* bad_usb_script_close_async(BadUsbScript* bad_usb) {
     return closer;
 }
 
-void bad_usb_script_reap_async(FuriThread* closing_thread) {
-    if(!closing_thread) return;
+bool bad_usb_script_reap_async(FuriThread* closing_thread, uint32_t timeout_ms) {
+    if(!closing_thread) return true;
+
+    uint32_t waited_ms = 0;
+    while(furi_thread_get_id(closing_thread) != NULL && waited_ms < timeout_ms) {
+        furi_delay_ms(20);
+        waited_ms += 20;
+    }
+    if(furi_thread_get_id(closing_thread) != NULL) {
+        // Still running -- see the header comment: joining here could block
+        // forever if BLE teardown is wedged in the BT service. Abandon the
+        // handle rather than freeze the caller.
+        FURI_LOG_W(WORKER_TAG, "BadUsb close still pending after %lums, not waiting further", timeout_ms);
+        return false;
+    }
     furi_thread_join(closing_thread);
     furi_thread_free(closing_thread);
+    return true;
 }
 
 void bad_usb_script_set_keyboard_layout(BadUsbScript* bad_usb, FuriString* layout_path) {
