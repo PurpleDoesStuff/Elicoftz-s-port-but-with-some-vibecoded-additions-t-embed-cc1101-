@@ -954,46 +954,29 @@ static void momentum_settings_timezone_changed(VariableItem* item) {
     }
 }
 
-static void momentum_settings_show_time_sync_message(MomentumSettingsApp* app, bool started) {
-    DialogMessage* message = dialog_message_alloc();
-    dialog_message_set_header(message, "Time Sync", 64, 2, AlignCenter, AlignTop);
-    dialog_message_set_buttons(message, NULL, NULL, "OK");
+/* Outstanding background waiter for the last "Sync Time" press, reaped (and
+ * replaced) the next time this is invoked -- see
+ * momentum_settings_show_time_sync_message() for why this runs off of the
+ * settings app's own thread at all. */
+static FuriThread* s_time_sync_wait_thread = NULL;
 
-    if(!started) {
-        /* wlan_hal_start_manual_time_sync() returned false outright -- no
-         * saved network to even try, nothing to wait on. */
-        dialog_message_set_text(
-            message,
-            "No saved WiFi network\nor sync could not start.",
-            64,
-            30,
-            AlignCenter,
-            AlignCenter);
-        dialog_message_show(app->dialogs, message);
-        dialog_message_free(message);
-        return;
-    }
+static int32_t momentum_settings_time_sync_wait_thread(void* context) {
+    UNUSED(context);
 
-    dialog_message_set_text(
-        message,
-        "Connecting to saved WiFi...\nPress OK, then wait a\nmoment for the result.",
-        64,
-        30,
-        AlignCenter,
-        AlignCenter);
-    dialog_message_show(app->dialogs, message);
-
-    /* A true return above only means the attempt was queued, not that the
-     * RTC actually got updated -- wlan_manual_time_sync_task_fn can still
-     * fail to connect or time out waiting for an NTP reply (it allows up to
-     * ~20s). Wait for it to actually finish so the next dialog reports what
-     * really happened, instead of leaving "Connecting..." as the last word
-     * regardless of the outcome. */
     uint32_t waited_ms = 0;
     while(wlan_hal_is_manual_time_sync_active() && waited_ms < 21000U) {
         furi_delay_ms(200);
         waited_ms += 200;
     }
+
+    /* Opens its own Dialogs handle instead of reusing the settings app's --
+     * this thread must stay safe to show its result even if the user has
+     * already backed out of Momentum Settings (and the app, and its own
+     * app->dialogs handle, freed) before the sync actually finishes. */
+    DialogsApp* dialogs = furi_record_open(RECORD_DIALOGS);
+    DialogMessage* message = dialog_message_alloc();
+    dialog_message_set_header(message, "Time Sync", 64, 2, AlignCenter, AlignTop);
+    dialog_message_set_buttons(message, NULL, NULL, "OK");
 
     if(wlan_hal_get_last_manual_time_sync_result()) {
         DateTime now;
@@ -1018,8 +1001,71 @@ static void momentum_settings_show_time_sync_message(MomentumSettingsApp* app, b
             AlignCenter,
             AlignCenter);
     }
+    dialog_message_show(dialogs, message);
+    dialog_message_free(message);
+    furi_record_close(RECORD_DIALOGS);
+    return 0;
+}
+
+static void momentum_settings_show_time_sync_message(MomentumSettingsApp* app, bool started) {
+    DialogMessage* message = dialog_message_alloc();
+    dialog_message_set_header(message, "Time Sync", 64, 2, AlignCenter, AlignTop);
+    dialog_message_set_buttons(message, NULL, NULL, "OK");
+
+    if(!started) {
+        /* wlan_hal_start_manual_time_sync() returned false outright -- no
+         * saved network to even try, nothing to wait on. */
+        dialog_message_set_text(
+            message,
+            "No saved WiFi network\nor sync could not start.",
+            64,
+            30,
+            AlignCenter,
+            AlignCenter);
+        dialog_message_show(app->dialogs, message);
+        dialog_message_free(message);
+        return;
+    }
+
+    dialog_message_set_text(
+        message,
+        "Connecting to saved WiFi...\nThe RTC will update in\nthe background.",
+        64,
+        30,
+        AlignCenter,
+        AlignCenter);
     dialog_message_show(app->dialogs, message);
     dialog_message_free(message);
+
+    /* A true return above only means the attempt was queued, not that the
+     * RTC actually got updated -- wlan_manual_time_sync_task_fn can still
+     * fail to connect or time out waiting for an NTP reply (it allows up to
+     * ~20s). That wait used to happen right here, inline, which blocked this
+     * settings app's own view-dispatcher thread -- meaning no input, no
+     * redraws, for up to ~20s: indistinguishable from a freeze even though
+     * it would have recovered on its own. Hand the wait off to a background
+     * thread instead, which pops up its own result dialog once the real
+     * outcome is known, so the settings screen stays responsive this whole
+     * time. */
+    if(s_time_sync_wait_thread) {
+        if(furi_thread_get_id(s_time_sync_wait_thread) == NULL) {
+            /* Previous waiter already finished (and already showed its own
+             * result dialog) -- safe to reap without blocking. */
+            furi_thread_join(s_time_sync_wait_thread);
+            furi_thread_free(s_time_sync_wait_thread);
+            s_time_sync_wait_thread = NULL;
+        } else {
+            /* Still waiting on a sync this same button kicked off moments
+             * ago -- it'll show its own result dialog; don't pile on a
+             * second waiter for the same attempt. */
+            return;
+        }
+    }
+
+    s_time_sync_wait_thread = furi_thread_alloc_ex(
+        "TimeSyncWait", 2048, momentum_settings_time_sync_wait_thread, NULL);
+    furi_thread_set_appid(s_time_sync_wait_thread, "momentum_app");
+    furi_thread_start(s_time_sync_wait_thread);
 }
 
 /* Starts the "Set Date & Time" wizard: Year -> Month -> Day -> Hour ->
