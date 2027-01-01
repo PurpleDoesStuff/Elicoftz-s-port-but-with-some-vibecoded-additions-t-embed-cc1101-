@@ -84,6 +84,15 @@ typedef enum {
     MomentumSettingsPageCount,
 } MomentumSettingsPage;
 
+/* Steps of the "Set Date & Time" wizard, in the order they're asked. */
+typedef enum {
+    DateTimeEditStepYear,
+    DateTimeEditStepMonth,
+    DateTimeEditStepDay,
+    DateTimeEditStepHour,
+    DateTimeEditStepMinute,
+} DateTimeEditStep;
+
 /* The Mainmenu page borrows one Submenu for three screens, the way the
  * frequency list does, rather than allocating a view per screen. */
 typedef enum {
@@ -143,6 +152,12 @@ typedef struct {
     bool subghz_editing_hopper;
     bool dolphin_dirty;
     bool number_input_for_xp;
+    /* "Set Date & Time": walks Year->Month->Day->Hour->Minute through the
+     * same shared number_input view, one field per step. datetime_edit
+     * accumulates the fields as they're entered; datetime_edit_step tracks
+     * which one is next (see momentum_settings_datetime_number_done). */
+    DateTimeEditStep datetime_edit_step;
+    DateTime datetime_edit;
     uint32_t dolphin_xp;
     int32_t dolphin_butthurt;
     uint8_t subghz_static_count;
@@ -401,6 +416,8 @@ static void momentum_settings_show_freq_list(MomentumSettingsApp* app);
 static void momentum_settings_use_defaults_changed(VariableItem* item);
 static void momentum_settings_butthurt_changed(VariableItem* item);
 static void momentum_settings_number_done(void* context, int32_t number);
+static void momentum_settings_datetime_edit_start(MomentumSettingsApp* app);
+static void momentum_settings_datetime_number_done(void* context, int32_t number);
 static void momentum_settings_mainmenu_show_reset(MomentumSettingsApp* app);
 static void momentum_settings_mainmenu_show_add_source(MomentumSettingsApp* app);
 static void momentum_settings_mainmenu_remove(MomentumSettingsApp* app, uint8_t index);
@@ -575,6 +592,8 @@ static void momentum_settings_list_enter(void* context, uint32_t index) {
             app->view_dispatcher, MomentumSettingsViewAssetPacks);
     } else if(app->current_page == MomentumSettingsPageGeneral && index == 3U) {
         momentum_settings_show_time_sync_message(app, wlan_hal_start_manual_time_sync());
+    } else if(app->current_page == MomentumSettingsPageGeneral && index == 4U) {
+        momentum_settings_datetime_edit_start(app);
     } else if(app->current_page == MomentumSettingsPageProtocols && index == 2U) {
         view_dispatcher_send_custom_event(
             app->view_dispatcher, MomentumSettingsPageFrequencies);
@@ -949,6 +968,96 @@ static void momentum_settings_show_time_sync_message(MomentumSettingsApp* app, b
     dialog_message_set_buttons(message, NULL, NULL, "OK");
     dialog_message_show(app->dialogs, message);
     dialog_message_free(message);
+}
+
+/* Starts the "Set Date & Time" wizard: Year -> Month -> Day -> Hour ->
+ * Minute, one number_input screen per field (the same shared view already
+ * reused for Dolphin XP and SubGHz frequency editing above). Seeded from the
+ * current clock so pressing OK through every step without changing anything
+ * is a no-op. */
+static void momentum_settings_datetime_edit_start(MomentumSettingsApp* app) {
+    furi_hal_rtc_get_datetime(&app->datetime_edit);
+    app->datetime_edit_step = DateTimeEditStepYear;
+    number_input_set_header_text(app->number_input, "Year");
+    number_input_set_result_callback(
+        app->number_input,
+        momentum_settings_datetime_number_done,
+        app,
+        (int32_t)app->datetime_edit.year,
+        2000,
+        2099);
+    view_dispatcher_switch_to_view(app->view_dispatcher, MomentumSettingsViewNumberInput);
+}
+
+static void momentum_settings_datetime_number_done(void* context, int32_t number) {
+    MomentumSettingsApp* app = context;
+
+    switch(app->datetime_edit_step) {
+    case DateTimeEditStepYear:
+        app->datetime_edit.year = (uint16_t)number;
+        app->datetime_edit_step = DateTimeEditStepMonth;
+        number_input_set_header_text(app->number_input, "Month (1-12)");
+        number_input_set_result_callback(
+            app->number_input,
+            momentum_settings_datetime_number_done,
+            app,
+            (int32_t)app->datetime_edit.month,
+            1,
+            12);
+        view_dispatcher_switch_to_view(app->view_dispatcher, MomentumSettingsViewNumberInput);
+        break;
+    case DateTimeEditStepMonth:
+        app->datetime_edit.month = (uint8_t)number;
+        app->datetime_edit_step = DateTimeEditStepDay;
+        number_input_set_header_text(app->number_input, "Day");
+        number_input_set_result_callback(
+            app->number_input,
+            momentum_settings_datetime_number_done,
+            app,
+            (int32_t)app->datetime_edit.day,
+            1,
+            /* datetime_get_days_per_month() wants a resolved leap-year bool,
+             * not a year -- month was just set above, so this is accurate
+             * for the year already staged in datetime_edit. */
+            datetime_get_days_per_month(
+                datetime_is_leap_year(app->datetime_edit.year), app->datetime_edit.month));
+        view_dispatcher_switch_to_view(app->view_dispatcher, MomentumSettingsViewNumberInput);
+        break;
+    case DateTimeEditStepDay:
+        app->datetime_edit.day = (uint8_t)number;
+        app->datetime_edit_step = DateTimeEditStepHour;
+        number_input_set_header_text(app->number_input, "Hour (0-23)");
+        number_input_set_result_callback(
+            app->number_input,
+            momentum_settings_datetime_number_done,
+            app,
+            (int32_t)app->datetime_edit.hour,
+            0,
+            23);
+        view_dispatcher_switch_to_view(app->view_dispatcher, MomentumSettingsViewNumberInput);
+        break;
+    case DateTimeEditStepHour:
+        app->datetime_edit.hour = (uint8_t)number;
+        app->datetime_edit_step = DateTimeEditStepMinute;
+        number_input_set_header_text(app->number_input, "Minute");
+        number_input_set_result_callback(
+            app->number_input,
+            momentum_settings_datetime_number_done,
+            app,
+            (int32_t)app->datetime_edit.minute,
+            0,
+            59);
+        view_dispatcher_switch_to_view(app->view_dispatcher, MomentumSettingsViewNumberInput);
+        break;
+    case DateTimeEditStepMinute:
+        app->datetime_edit.minute = (uint8_t)number;
+        app->datetime_edit.second = 0;
+        if(datetime_validate_datetime(&app->datetime_edit)) {
+            furi_hal_rtc_set_datetime(&app->datetime_edit);
+        }
+        view_dispatcher_switch_to_view(app->view_dispatcher, MomentumSettingsViewList);
+        break;
+    }
 }
 
 static void momentum_settings_midnight_changed(VariableItem* item) {
@@ -1752,6 +1861,14 @@ static void momentum_settings_show_page(
         variable_item_set_current_value_text(item, momentum_timezone_text[value_index]);
 
         item = variable_item_list_add(app->variable_item_list, "Sync Time", 1, NULL, app);
+        variable_item_set_current_value_text(item, "Press OK");
+
+        /* Manual fallback for when there's no saved WiFi to sync from, or the
+         * clock just drifted and a WiFi round-trip isn't worth it. Placed
+         * right after "Sync Time" (index 4 on this page) so it doesn't shift
+         * "Sync Time"'s own hardcoded index==3 check in
+         * momentum_settings_list_enter(). */
+        item = variable_item_list_add(app->variable_item_list, "Set Date & Time", 1, NULL, app);
         variable_item_set_current_value_text(item, "Press OK");
 
         item = variable_item_list_add(
