@@ -198,6 +198,10 @@ void hid_ble_adjust_config(BadUsbHidConfig* hid_cfg) {
 
 void* hid_ble_init(BadUsbHidConfig* hid_cfg) {
     BleHidInstance* ble_hid = calloc(1, sizeof(BleHidInstance));
+    if(!ble_hid) {
+        FURI_LOG_E(TAG, "Failed to allocate BLE HID instance");
+        return NULL;
+    }
 
     hid_ble_adjust_config(hid_cfg);
     FURI_LOG_I(
@@ -244,7 +248,7 @@ void* hid_ble_init(BadUsbHidConfig* hid_cfg) {
 
 void hid_ble_deinit(void* inst) {
     BleHidInstance* ble_hid = inst;
-    furi_assert(ble_hid);
+    if(!ble_hid) return;
 
     if(ble_hid->bt) {
         bt_set_status_changed_callback(ble_hid->bt, NULL, NULL);

@@ -249,18 +249,13 @@ void bad_usb_app_free(BadUsbApp* app) {
     furi_string_free(app->file_path);
     furi_string_free(app->keyboard_layout);
 
+    // Let the worker finish HID teardown before restoring the previous USB interface.
+    bad_usb_script_reap_async(app->closing_thread);
+    app->closing_thread = NULL;
+
     if(app->usb_if_prev) {
         furi_check(furi_hal_usb_set_config(app->usb_if_prev, NULL));
     }
-
-    // Whatever is left in app->closing_thread at this point — either a
-    // helper just started above (script was still open) or one left over
-    // from an earlier close (script was already closed, e.g. user pressed
-    // Back) — must be reaped here or its FuriThread handle leaks. Blocking
-    // here is fine: this is final app teardown, not a mid-navigation UI
-    // freeze, and by now the helper has almost always already finished.
-    bad_usb_script_reap_async(app->closing_thread);
-    app->closing_thread = NULL;
 
     free(app);
 }
