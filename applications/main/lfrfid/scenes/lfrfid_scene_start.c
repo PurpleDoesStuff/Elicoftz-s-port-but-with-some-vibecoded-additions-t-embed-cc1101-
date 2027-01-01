@@ -15,18 +15,27 @@ void lfrfid_scene_start_on_enter(void* context) {
         submenu, "Read", LfRfidMenuIndexRead, lfrfid_scene_start_submenu_callback, app);
     submenu_add_item(
         submenu, "Saved", LfRfidMenuIndexSaved, lfrfid_scene_start_submenu_callback, app);
-    submenu_add_item(
-        submenu,
-        "Add Manually",
-        LfRfidMenuIndexAddManually,
-        lfrfid_scene_start_submenu_callback,
-        app);
-    submenu_add_item(
-        submenu,
-        "Extra Actions",
-        LfRfidMenuIndexExtraActions,
-        lfrfid_scene_start_submenu_callback,
-        app);
+    if(furi_hal_rfid_is_read_only()) {
+        submenu_add_item(
+            submenu,
+            "GPIO Settings",
+            LfRfidMenuIndexGpioSettings,
+            lfrfid_scene_start_submenu_callback,
+            app);
+    } else {
+        submenu_add_item(
+            submenu,
+            "Add Manually",
+            LfRfidMenuIndexAddManually,
+            lfrfid_scene_start_submenu_callback,
+            app);
+        submenu_add_item(
+            submenu,
+            "Extra Actions",
+            LfRfidMenuIndexExtraActions,
+            lfrfid_scene_start_submenu_callback,
+            app);
+    }
 
     submenu_set_selected_item(
         submenu, scene_manager_get_scene_state(app->scene_manager, LfRfidSceneStart));
@@ -61,9 +70,12 @@ bool lfrfid_scene_start_on_event(void* context, SceneManagerEvent event) {
         } else if(event.event == LfRfidMenuIndexAddManually) {
             scene_manager_set_scene_state(
                 app->scene_manager, LfRfidSceneStart, LfRfidMenuIndexAddManually);
-            scene_manager_next_scene(app->scene_manager, LfRfidSceneSaveType);
+            scene_manager_next_scene(
+                app->scene_manager,
+                furi_hal_rfid_is_read_only() ? LfRfidSceneGpioSettings : LfRfidSceneSaveType);
             consumed = true;
-        } else if(event.event == LfRfidMenuIndexExtraActions) {
+        } else if(
+            event.event == LfRfidMenuIndexExtraActions && !furi_hal_rfid_is_read_only()) {
             scene_manager_set_scene_state(
                 app->scene_manager, LfRfidSceneStart, LfRfidMenuIndexExtraActions);
             scene_manager_next_scene(app->scene_manager, LfRfidSceneExtraActions);

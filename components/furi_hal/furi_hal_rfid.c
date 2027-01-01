@@ -15,6 +15,8 @@
 
 #include "furi_hal_rfid.h"
 #include <furi.h>
+#include <furi_hal_infrared.h>
+#include <toolbox/saved_struct.h>
 #include <esp_log.h>
 
 #include BOARD_INCLUDE
@@ -36,13 +38,115 @@
 #define EM_BIT_PERIOD_US 512   /* one full bit = 512 µs */
 #define EM_HALF_BIT_US   256   /* Manchester half-bit */
 
+/* The RDM6300 only transmits tag data, so it needs an RX pin but no UART TX.
+ * GPIO 43/44 are excluded because this board also assigns them to NRF24 CE/CSN. */
+#define RFID_PIN_SETTINGS_PATH    "/ext/lfrfid/.rfid_pins"
+#define RFID_PIN_SETTINGS_MAGIC   (0x52)
+#define RFID_PIN_SETTINGS_VERSION (1)
+#define RFID_RX_GPIO_DEFAULT      1
+#define RFID_MAX_SELECTABLE_GPIOS 32
+
+typedef struct {
+    uint8_t rx_gpio;
+} RfidPinSettings;
+
 /* ---- State ---- */
 static FuriHalRfidReadCaptureCallback s_capture_cb = NULL;
 static void* s_capture_ctx = NULL;
 static volatile bool s_reading = false;
 static FuriThread* s_reader_thread = NULL;
+static uint8_t rfid_rx_gpio = RFID_RX_GPIO_DEFAULT;
+static uint8_t rfid_selectable_gpio_numbers[RFID_MAX_SELECTABLE_GPIOS];
+static bool rfid_settings_loaded = false;
 
 /* ---- Helpers ---- */
+
+static bool rfid_gpio_is_selectable(uint8_t gpio) {
+#ifdef BOARD_PIN_NRF24_CE
+    if(gpio == BOARD_PIN_NRF24_CE) return false;
+#endif
+#ifdef BOARD_PIN_NRF24_CSN
+    if(gpio == BOARD_PIN_NRF24_CSN) return false;
+#endif
+
+    size_t count = 0;
+    const uint8_t* pins = furi_hal_infrared_selectable_gpios(&count);
+    for(size_t i = 0; i < count; i++) {
+        if(pins[i] == gpio) return true;
+    }
+
+    return false;
+}
+
+static void rfid_load_settings(void) {
+    if(rfid_settings_loaded) return;
+    rfid_settings_loaded = true;
+
+    RfidPinSettings settings = {.rx_gpio = RFID_RX_GPIO_DEFAULT};
+    if(saved_struct_load(
+           RFID_PIN_SETTINGS_PATH,
+           &settings,
+           sizeof(settings),
+           RFID_PIN_SETTINGS_MAGIC,
+           RFID_PIN_SETTINGS_VERSION)) {
+        if(rfid_gpio_is_selectable(settings.rx_gpio)) {
+            rfid_rx_gpio = settings.rx_gpio;
+        } else {
+            FURI_LOG_W(TAG, "Ignoring invalid RFID RX GPIO setting");
+        }
+    }
+}
+
+static bool rfid_save_settings(void) {
+    const RfidPinSettings settings = {.rx_gpio = rfid_rx_gpio};
+    if(!saved_struct_save(
+           RFID_PIN_SETTINGS_PATH,
+           &settings,
+           sizeof(settings),
+           RFID_PIN_SETTINGS_MAGIC,
+           RFID_PIN_SETTINGS_VERSION)) {
+        FURI_LOG_E(TAG, "Failed to save RFID RX GPIO setting");
+        return false;
+    }
+
+    return true;
+}
+
+const uint8_t* furi_hal_rfid_selectable_gpios(size_t* count) {
+    size_t infrared_gpio_count = 0;
+    const uint8_t* infrared_gpios =
+        furi_hal_infrared_selectable_gpios(&infrared_gpio_count);
+    size_t selectable_count = 0;
+
+    for(size_t i = 0; i < infrared_gpio_count; i++) {
+        if(rfid_gpio_is_selectable(infrared_gpios[i]) &&
+           selectable_count < RFID_MAX_SELECTABLE_GPIOS) {
+            rfid_selectable_gpio_numbers[selectable_count++] = infrared_gpios[i];
+        }
+    }
+
+    if(count) *count = selectable_count;
+    return rfid_selectable_gpio_numbers;
+}
+
+uint8_t furi_hal_rfid_get_rx_gpio(void) {
+    rfid_load_settings();
+    return rfid_rx_gpio;
+}
+
+bool furi_hal_rfid_set_rx_gpio(uint8_t gpio) {
+    rfid_load_settings();
+    if(s_reading || !rfid_gpio_is_selectable(gpio)) return false;
+
+    const uint8_t previous_gpio = rfid_rx_gpio;
+    rfid_rx_gpio = gpio;
+    if(!rfid_save_settings()) {
+        rfid_rx_gpio = previous_gpio;
+        return false;
+    }
+
+    return true;
+}
 
 static uint8_t hex_char_to_nibble(char c) {
     if(c >= '0' && c <= '9') return c - '0';
@@ -170,7 +274,13 @@ static void em4100_feed_manchester(
 static int32_t rfid_reader_thread(void* arg) {
     UNUSED(arg);
     ESP_LOGI(TAG, "RFID reader thread started (UART%d, RX=%d TX=%d)",
-             BOARD_RFID_UART_NUM, BOARD_PIN_RFID_RX, BOARD_PIN_RFID_TX);
+             BOARD_RFID_UART_NUM, rfid_rx_gpio, UART_PIN_NO_CHANGE);
+
+    esp_err_t err = uart_driver_install(BOARD_RFID_UART_NUM, RDM_BUF_SIZE, 0, 0, NULL, 0);
+    if(err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to install RFID UART driver: %d", (int)err);
+        return -1;
+    }
 
     uart_config_t uart_cfg = {
         .baud_rate = RDM_BAUD,
@@ -180,9 +290,20 @@ static int32_t rfid_reader_thread(void* arg) {
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    uart_param_config(BOARD_RFID_UART_NUM, &uart_cfg);
-    uart_set_pin(BOARD_RFID_UART_NUM, BOARD_PIN_RFID_TX, BOARD_PIN_RFID_RX, -1, -1);
-    uart_driver_install(BOARD_RFID_UART_NUM, RDM_BUF_SIZE, 0, 0, NULL, 0);
+    err = uart_param_config(BOARD_RFID_UART_NUM, &uart_cfg);
+    if(err == ESP_OK) {
+        err = uart_set_pin(
+            BOARD_RFID_UART_NUM,
+            UART_PIN_NO_CHANGE,
+            (gpio_num_t)rfid_rx_gpio,
+            UART_PIN_NO_CHANGE,
+            UART_PIN_NO_CHANGE);
+    }
+    if(err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure RFID UART: %d", (int)err);
+        uart_driver_delete(BOARD_RFID_UART_NUM);
+        return -1;
+    }
 
     uint8_t byte_buf[RDM_PKT_SIZE];
     size_t pkt_pos = 0;
@@ -235,7 +356,7 @@ static int32_t rfid_reader_thread(void* arg) {
 /* ---- HAL API ---- */
 
 void furi_hal_rfid_init(void) {
-    FURI_LOG_I(TAG, "RFID HAL initialized (RDM6300 UART bridge)");
+    FURI_LOG_I(TAG, "RFID HAL initialized (RDM6300 UART reader)");
 }
 
 void furi_hal_rfid_pins_reset(void) {
@@ -267,6 +388,7 @@ void furi_hal_rfid_tim_read_capture_start(
     void* context) {
     if(s_reading) return;
 
+    rfid_load_settings();
     s_capture_cb = callback;
     s_capture_ctx = context;
     s_reading = true;
@@ -338,6 +460,10 @@ bool furi_hal_rfid_field_is_present(uint32_t* frequency) {
     return false;
 }
 
+bool furi_hal_rfid_is_read_only(void) {
+    return true;
+}
+
 #else /* !BOARD_HAS_RFID */
 
 void furi_hal_rfid_init(void) {
@@ -363,5 +489,15 @@ void furi_hal_rfid_comp_set_callback(FuriHalRfidCompCallback cb, void* ctx) { (v
 void furi_hal_rfid_field_detect_start(void) { }
 void furi_hal_rfid_field_detect_stop(void) { }
 bool furi_hal_rfid_field_is_present(uint32_t* f) { (void)f; return false; }
+bool furi_hal_rfid_is_read_only(void) { return true; }
+const uint8_t* furi_hal_rfid_selectable_gpios(size_t* count) {
+    if(count) *count = 0;
+    return NULL;
+}
+uint8_t furi_hal_rfid_get_rx_gpio(void) { return 0; }
+bool furi_hal_rfid_set_rx_gpio(uint8_t gpio) {
+    (void)gpio;
+    return false;
+}
 
 #endif /* BOARD_HAS_RFID */

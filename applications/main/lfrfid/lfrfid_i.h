@@ -16,6 +16,7 @@
 #include <gui/modules/text_input.h>
 #include <gui/modules/byte_input.h>
 #include <gui/modules/widget.h>
+#include <gui/modules/variable_item_list.h>
 
 #include <lfrfid/views/lfrfid_view_read.h>
 
@@ -108,6 +109,7 @@ struct LfRfid {
     Popup* popup;
     TextInput* text_input;
     ByteInput* byte_input;
+    VariableItemList* variable_item_list;
 
     // Custom views
     LfRfidReadView* read_view;
@@ -120,6 +122,7 @@ typedef enum {
     LfRfidViewWidget,
     LfRfidViewTextInput,
     LfRfidViewByteInput,
+    LfRfidViewVariableItemList,
     LfRfidViewRead,
 } LfRfidView;
 
@@ -128,6 +131,7 @@ typedef enum {
     LfRfidMenuIndexSaved,
     LfRfidMenuIndexAddManually,
     LfRfidMenuIndexExtraActions,
+    LfRfidMenuIndexGpioSettings = LfRfidMenuIndexAddManually,
 } LfRfidMenuIndex;
 
 bool lfrfid_save_key(LfRfid* app);

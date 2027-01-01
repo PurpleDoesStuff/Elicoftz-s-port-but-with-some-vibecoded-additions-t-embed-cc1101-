@@ -1,4 +1,5 @@
 ADD_SCENE(lfrfid, start, Start)
+ADD_SCENE(lfrfid, gpio_settings, GpioSettings)
 ADD_SCENE(lfrfid, read, Read)
 ADD_SCENE(lfrfid, read_success, ReadSuccess)
 ADD_SCENE(lfrfid, retry_confirm, RetryConfirm)

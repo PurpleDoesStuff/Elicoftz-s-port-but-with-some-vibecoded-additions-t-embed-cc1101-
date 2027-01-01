@@ -17,6 +17,10 @@
 
 static void lfrfid_cli_print_usage(void) {
     printf("Usage:\r\n");
+    if(furi_hal_rfid_is_read_only()) {
+        printf("rfid read [normal] - read 125 kHz EM4100 tags\r\n");
+        return;
+    }
     printf("rfid read <optional: normal | indala>         - read in ASK/PSK mode\r\n");
     printf("rfid <write | emulate> <key_type> <key_data>  - write or emulate a card\r\n");
     printf("rfid raw_read <ask | psk> <filename>          - read and save raw data to a file\r\n");
@@ -54,6 +58,11 @@ static void lfrfid_cli_read(PipeSide* pipe, FuriString* args) {
         } else if(
             furi_string_cmp_str(type_string, "indala") == 0 ||
             furi_string_cmp_str(type_string, "psk") == 0) {
+            if(furi_hal_rfid_is_read_only()) {
+                printf("RDM6300 supports EM4100 ASK tags only.\r\n");
+                furi_string_free(type_string);
+                return;
+            }
             // psk
             type = LFRFIDWorkerReadTypePSKOnly;
         } else {
@@ -547,7 +556,9 @@ static void execute(PipeSide* pipe, FuriString* args, void* context) {
         return;
     }
 
-    if(furi_string_cmp_str(cmd, "read") == 0) {
+    if(furi_hal_rfid_is_read_only() && furi_string_cmp_str(cmd, "read") != 0) {
+        printf("RDM6300 supports reading only; write and emulation are unavailable.\r\n");
+    } else if(furi_string_cmp_str(cmd, "read") == 0) {
         lfrfid_cli_read(pipe, args);
     } else if(furi_string_cmp_str(cmd, "write") == 0) {
         lfrfid_cli_write(pipe, args);

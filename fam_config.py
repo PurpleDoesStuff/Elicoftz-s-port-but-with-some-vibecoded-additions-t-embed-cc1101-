@@ -49,9 +49,6 @@ APPS = [
     "passport",
     "nfc",
     "infrared",
-    # 125 kHz RFID is NOT built: the T-Embed has NFC only, no LF antenna. The
-    # app would open, find no hardware and mislead. The archive keeps its
-    # .rfid tab, exactly as it already does for the unbuilt iButton app.
     "wlan",
     "wifi",
     "wlan_prepare",
@@ -113,6 +110,8 @@ _release_build = os.environ.get("MOMENTUM_RELEASE_BUILD", "") not in ("", "0")
 
 if _board == "lilygo_t_embed_cc1101":
     APPS.append("momentum_app")
+    # The board HAL supports an external RDM6300 125 kHz reader over UART.
+    APPS.append("lfrfid")
     # Standalone configurable macro controller. The T-Embed can expose it as
     # either BLE HID or native USB HID; smaller C6 boards lack USB-OTG.
     APPS.append("macro_pad")
