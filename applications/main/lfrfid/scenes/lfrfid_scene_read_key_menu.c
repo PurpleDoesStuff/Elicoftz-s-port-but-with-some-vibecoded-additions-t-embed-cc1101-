@@ -19,10 +19,16 @@ void lfrfid_scene_read_key_menu_on_enter(void* context) {
 
     submenu_add_item(
         submenu, "Save", SubmenuIndexSave, lfrfid_scene_read_key_menu_submenu_callback, app);
-    submenu_add_item(
-        submenu, "Emulate", SubmenuIndexEmulate, lfrfid_scene_read_key_menu_submenu_callback, app);
-    submenu_add_item(
-        submenu, "Write", SubmenuIndexWrite, lfrfid_scene_read_key_menu_submenu_callback, app);
+    if(!furi_hal_rfid_is_read_only()) {
+        submenu_add_item(
+            submenu,
+            "Emulate",
+            SubmenuIndexEmulate,
+            lfrfid_scene_read_key_menu_submenu_callback,
+            app);
+        submenu_add_item(
+            submenu, "Write", SubmenuIndexWrite, lfrfid_scene_read_key_menu_submenu_callback, app);
+    }
 
     submenu_set_selected_item(
         submenu, scene_manager_get_scene_state(app->scene_manager, LfRfidSceneReadKeyMenu));
@@ -35,14 +41,16 @@ bool lfrfid_scene_read_key_menu_on_event(void* context, SceneManagerEvent event)
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == SubmenuIndexWrite) {
-            scene_manager_next_scene(app->scene_manager, LfRfidSceneWrite);
-            consumed = true;
-        } else if(event.event == SubmenuIndexSave) {
+        if(event.event == SubmenuIndexSave) {
             furi_string_reset(app->file_name);
             scene_manager_next_scene(app->scene_manager, LfRfidSceneSaveName);
             consumed = true;
-        } else if(event.event == SubmenuIndexEmulate) {
+        } else if(
+            !furi_hal_rfid_is_read_only() && event.event == SubmenuIndexWrite) {
+            scene_manager_next_scene(app->scene_manager, LfRfidSceneWrite);
+            consumed = true;
+        } else if(
+            !furi_hal_rfid_is_read_only() && event.event == SubmenuIndexEmulate) {
             scene_manager_next_scene(app->scene_manager, LfRfidSceneEmulate);
             dolphin_deed(DolphinDeedRfidEmulate);
             consumed = true;

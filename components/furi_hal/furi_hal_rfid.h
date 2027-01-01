@@ -100,6 +100,14 @@ void furi_hal_rfid_field_detect_stop(void);
  * @return     true if field is present, false if not
  */
 bool furi_hal_rfid_field_is_present(uint32_t* frequency);
+bool furi_hal_rfid_is_read_only(void);
+
+/** GPIOs that can be used as the RDM6300 UART receive input. */
+const uint8_t* furi_hal_rfid_selectable_gpios(size_t* count);
+
+/** Get or change the GPIO receiving the RDM6300's UART output. */
+uint8_t furi_hal_rfid_get_rx_gpio(void);
+bool furi_hal_rfid_set_rx_gpio(uint8_t gpio);
 
 #ifdef __cplusplus
 }

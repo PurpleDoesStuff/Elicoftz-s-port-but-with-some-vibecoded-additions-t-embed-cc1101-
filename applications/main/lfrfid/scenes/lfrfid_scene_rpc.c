@@ -40,7 +40,12 @@ bool lfrfid_scene_rpc_on_event(void* context, SceneManagerEvent event) {
         } else if(event.event == LfRfidEventRpcLoadFile) {
             bool result = false;
             if(app->rpc_state == LfRfidRpcStateIdle) {
-                if(lfrfid_load_key_data(app, app->file_path, false)) {
+                if(furi_hal_rfid_is_read_only()) {
+                    rpc_system_app_set_error_code(
+                        app->rpc_ctx, RpcAppSystemErrorCodeInternalParse);
+                    rpc_system_app_set_error_text(
+                        app->rpc_ctx, "RDM6300 reader does not support emulation");
+                } else if(lfrfid_load_key_data(app, app->file_path, false)) {
                     lfrfid_rpc_start_emulation(app);
                     result = true;
                 } else {

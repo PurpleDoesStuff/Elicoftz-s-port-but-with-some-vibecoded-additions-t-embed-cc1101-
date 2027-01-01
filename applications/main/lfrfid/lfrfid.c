@@ -119,6 +119,12 @@ static LfRfid* lfrfid_alloc(void) {
     view_dispatcher_add_view(
         lfrfid->view_dispatcher, LfRfidViewByteInput, byte_input_get_view(lfrfid->byte_input));
 
+    lfrfid->variable_item_list = variable_item_list_alloc();
+    view_dispatcher_add_view(
+        lfrfid->view_dispatcher,
+        LfRfidViewVariableItemList,
+        variable_item_list_get_view(lfrfid->variable_item_list));
+
     // Read custom view
     lfrfid->read_view = lfrfid_view_read_alloc();
     view_dispatcher_add_view(
@@ -169,6 +175,9 @@ static void lfrfid_free(LfRfid* lfrfid) {
     view_dispatcher_remove_view(lfrfid->view_dispatcher, LfRfidViewByteInput);
     byte_input_free(lfrfid->byte_input);
 
+    view_dispatcher_remove_view(lfrfid->view_dispatcher, LfRfidViewVariableItemList);
+    variable_item_list_free(lfrfid->variable_item_list);
+
     // Read custom view
     view_dispatcher_remove_view(lfrfid->view_dispatcher, LfRfidViewRead);
     lfrfid_view_read_free(lfrfid->read_view);
@@ -208,14 +217,20 @@ int32_t lfrfid_app(void* p) {
             view_dispatcher_attach_to_gui(
                 app->view_dispatcher, app->gui, ViewDispatcherTypeDesktop);
             scene_manager_next_scene(app->scene_manager, LfRfidSceneRpc);
-            dolphin_deed(DolphinDeedRfidEmulate);
+            if(!furi_hal_rfid_is_read_only()) {
+                dolphin_deed(DolphinDeedRfidEmulate);
+            }
         } else {
             furi_string_set(app->file_path, args);
             if(lfrfid_load_key_data(app, app->file_path, true)) {
                 view_dispatcher_attach_to_gui(
                     app->view_dispatcher, app->gui, ViewDispatcherTypeFullscreen);
-                scene_manager_next_scene(app->scene_manager, LfRfidSceneEmulate);
-                dolphin_deed(DolphinDeedRfidEmulate);
+                if(furi_hal_rfid_is_read_only()) {
+                    scene_manager_next_scene(app->scene_manager, LfRfidSceneSavedInfo);
+                } else {
+                    scene_manager_next_scene(app->scene_manager, LfRfidSceneEmulate);
+                    dolphin_deed(DolphinDeedRfidEmulate);
+                }
             } else {
                 view_dispatcher_stop(app->view_dispatcher);
             }

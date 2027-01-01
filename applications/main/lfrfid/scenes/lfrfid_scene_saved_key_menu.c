@@ -21,16 +21,22 @@ void lfrfid_scene_saved_key_menu_on_enter(void* context) {
     LfRfid* app = context;
     Submenu* submenu = app->submenu;
 
-    submenu_add_item(
-        submenu, "Emulate", SubmenuIndexEmulate, lfrfid_scene_saved_key_menu_submenu_callback, app);
-    submenu_add_item(
-        submenu, "Write", SubmenuIndexWrite, lfrfid_scene_saved_key_menu_submenu_callback, app);
-    submenu_add_item(
-        submenu,
-        "Write and set password",
-        SubmenuIndexWriteAndSetPass,
-        lfrfid_scene_saved_key_menu_submenu_callback,
-        app);
+    if(!furi_hal_rfid_is_read_only()) {
+        submenu_add_item(
+            submenu,
+            "Emulate",
+            SubmenuIndexEmulate,
+            lfrfid_scene_saved_key_menu_submenu_callback,
+            app);
+        submenu_add_item(
+            submenu, "Write", SubmenuIndexWrite, lfrfid_scene_saved_key_menu_submenu_callback, app);
+        submenu_add_item(
+            submenu,
+            "Write and set password",
+            SubmenuIndexWriteAndSetPass,
+            lfrfid_scene_saved_key_menu_submenu_callback,
+            app);
+    }
     submenu_add_item(
         submenu, "Edit", SubmenuIndexEdit, lfrfid_scene_saved_key_menu_submenu_callback, app);
     submenu_add_item(
@@ -40,8 +46,16 @@ void lfrfid_scene_saved_key_menu_on_enter(void* context) {
     submenu_add_item(
         submenu, "Info", SubmenuIndexInfo, lfrfid_scene_saved_key_menu_submenu_callback, app);
 
-    submenu_set_selected_item(
-        submenu, scene_manager_get_scene_state(app->scene_manager, LfRfidSceneSavedKeyMenu));
+    uint32_t selected_item =
+        scene_manager_get_scene_state(app->scene_manager, LfRfidSceneSavedKeyMenu);
+    if(furi_hal_rfid_is_read_only()) {
+        if(selected_item >= SubmenuIndexEdit) {
+            selected_item -= SubmenuIndexEdit;
+        } else {
+            selected_item = 0;
+        }
+    }
+    submenu_set_selected_item(submenu, selected_item);
 
     view_dispatcher_switch_to_view(app->view_dispatcher, LfRfidViewSubmenu);
 }
@@ -51,7 +65,21 @@ bool lfrfid_scene_saved_key_menu_on_event(void* context, SceneManagerEvent event
     bool consumed = false;
 
     if(event.type == SceneManagerEventTypeCustom) {
-        if(event.event == SubmenuIndexEmulate) {
+        if(furi_hal_rfid_is_read_only()) {
+            if(event.event == SubmenuIndexEdit) {
+                scene_manager_next_scene(app->scene_manager, LfRfidSceneSaveData);
+                consumed = true;
+            } else if(event.event == SubmenuIndexRename) {
+                scene_manager_next_scene(app->scene_manager, LfRfidSceneSaveName);
+                consumed = true;
+            } else if(event.event == SubmenuIndexDelete) {
+                scene_manager_next_scene(app->scene_manager, LfRfidSceneDeleteConfirm);
+                consumed = true;
+            } else if(event.event == SubmenuIndexInfo) {
+                scene_manager_next_scene(app->scene_manager, LfRfidSceneSavedInfo);
+                consumed = true;
+            }
+        } else if(event.event == SubmenuIndexEmulate) {
             scene_manager_next_scene(app->scene_manager, LfRfidSceneEmulate);
             dolphin_deed(DolphinDeedRfidEmulate);
             consumed = true;
