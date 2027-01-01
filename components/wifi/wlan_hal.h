@@ -75,8 +75,23 @@ bool wlan_hal_prepare_foreground_session(void);
 
 /** Force one fresh time update. If STA is disconnected, asynchronously use
  *  the last saved network and restore the previous radio state afterward.
- *  Returns false only when no saved network exists or the task cannot start. */
+ *  Returns false only when no saved network exists or the task cannot start.
+ *  This only means the attempt was queued -- it says nothing about whether
+ *  the sync itself later succeeds or times out. Poll
+ *  wlan_hal_is_manual_time_sync_active() and then read
+ *  wlan_hal_get_last_manual_time_sync_result() for the real outcome. */
 bool wlan_hal_start_manual_time_sync(void);
+
+/** True while a manual time sync (started above) is still connecting/waiting
+ *  for an NTP reply. Goes false once it either succeeds or times out. */
+bool wlan_hal_is_manual_time_sync_active(void);
+
+/** Result of the most recently finished manual time sync: true if the RTC
+ *  was actually updated (an NTP reply landed), false if it connected to
+ *  saved WiFi but timed out waiting for a reply, or couldn't connect at
+ *  all. Only meaningful after wlan_hal_is_manual_time_sync_active() returns
+ *  false following a call to wlan_hal_start_manual_time_sync(). */
+bool wlan_hal_get_last_manual_time_sync_result(void);
 
 /** Temporarily release/reacquire the WiFi driver without changing the user's
  *  enabled switch. Desktop uses this around apps which own the WiFi hardware. */

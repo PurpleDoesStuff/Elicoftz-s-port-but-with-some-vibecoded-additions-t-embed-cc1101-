@@ -139,6 +139,10 @@ static volatile bool s_boot_time_sync_active = false;
 static volatile bool s_boot_time_sync_cancel = false;
 static volatile bool s_manual_time_sync_active = false;
 static volatile bool s_manual_time_sync_cancel = false;
+/* Set by wlan_manual_time_sync_task_fn right before it clears _active, so a
+ * caller that was polling wlan_hal_is_manual_time_sync_active() always sees
+ * a result that matches the run it just watched finish. */
+static volatile bool s_manual_time_sync_last_result = false;
 static volatile uint32_t s_time_sync_count = 0;
 static bool s_netif_inited = false;
 static esp_netif_t* s_netif_sta = NULL;
@@ -1523,9 +1527,17 @@ static void wlan_manual_time_sync_task_fn(void* context) {
 
         if(s_time_sync_count != sync_count_before) {
             ESP_LOGI(TAG, "Manual time sync complete");
-        } else if(!s_manual_time_sync_cancel) {
-            ESP_LOGW(TAG, "Manual time sync timed out");
+            s_manual_time_sync_last_result = true;
+        } else {
+            if(!s_manual_time_sync_cancel) {
+                ESP_LOGW(TAG, "Manual time sync timed out");
+            }
+            s_manual_time_sync_last_result = false;
         }
+    } else {
+        /* Never actually got going -- no WiFi, couldn't connect, or
+         * cancelled before an NTP reply arrived. */
+        s_manual_time_sync_last_result = false;
     }
 
     /* When Settings temporarily started WiFi, retain it only if the user's
@@ -1543,10 +1555,16 @@ static void wlan_manual_time_sync_task_fn(void* context) {
 bool wlan_hal_start_manual_time_sync(void) {
     if(s_manual_time_sync_active || s_manual_time_sync_task) return true;
 
-    if(s_started && s_wifi_connected) return wlan_request_time_sync(true);
-
+    /* Always go through wlan_manual_time_sync_task_fn, even when already
+     * connected -- it already has an "already connected" branch of its own
+     * (wlan_request_time_sync(true) directly, no reconnect needed), and
+     * routing through it here too is what lets
+     * wlan_hal_is_manual_time_sync_active()/
+     * wlan_hal_get_last_manual_time_sync_result() track this call's outcome.
+     * A direct wlan_request_time_sync(true) return here, bypassing the task,
+     * used to leave no tracked state at all for this case. */
     char saved_ssid[33] = {0};
-    if(!wlan_last_ssid_read(saved_ssid, sizeof(saved_ssid))) {
+    if(!(s_started && s_wifi_connected) && !wlan_last_ssid_read(saved_ssid, sizeof(saved_ssid))) {
         ESP_LOGW(TAG, "Manual time sync needs a saved WiFi network");
         return false;
     }
@@ -1566,6 +1584,14 @@ bool wlan_hal_start_manual_time_sync(void) {
         return false;
     }
     return true;
+}
+
+bool wlan_hal_is_manual_time_sync_active(void) {
+    return s_manual_time_sync_active;
+}
+
+bool wlan_hal_get_last_manual_time_sync_result(void) {
+    return s_manual_time_sync_last_result;
 }
 
 void wlan_hal_disconnect(void) {
