@@ -26,6 +26,7 @@
 #if BOARD_HAS_RFID
 
 #include <driver/uart.h>
+#include <driver/gpio.h>
 
 /* ---- RDM6300 protocol constants ---- */
 #define RDM_BAUD        9600
