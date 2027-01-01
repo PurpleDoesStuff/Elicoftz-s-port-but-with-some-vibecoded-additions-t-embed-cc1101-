@@ -5,6 +5,7 @@
 #include <momentum/momentum.h>
 #include <toolbox/name_generator.h>
 #include <asset_installer.h>
+#include <notification/notification.h>
 
 #include <esp_log.h>
 #include <esp_heap_caps.h>
@@ -265,6 +266,17 @@ void app_main(void) {
             // apply whatever was really saved, instead of leaving the pre-boot default
             // (24h, etc.) in place until the user changes it again this session.
             furi_hal_rtc_reload_locale();
+
+            // Same belt-and-suspenders reload for notification settings (backlight/dim
+            // timeout, LED/UI colors, night shift): notification_srv() (order=20) starts
+            // and does its own first settings load well before Storage (order=40) even
+            // starts, let alone finishes mounting the SD card, so it already carries its
+            // own post-mount retry for this. Re-running it here too, from this
+            // independently-confirmed "Storage is definitely ready" point, costs nothing
+            // (idempotent) and closes out any remaining timing gap between the two.
+            NotificationApp* notification = furi_record_open(RECORD_NOTIFICATION);
+            notification_reload_settings(notification);
+            furi_record_close(RECORD_NOTIFICATION);
             /* Do not scan and decode a complete SD asset pack on the boot
              * thread. On ESP32 this can take seconds and consumes PSRAM while
              * the desktop is still black; the same pressure makes SD FAPs

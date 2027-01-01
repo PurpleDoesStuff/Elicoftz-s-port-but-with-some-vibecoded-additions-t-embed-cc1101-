@@ -963,6 +963,23 @@ static NotificationApp* notification_app_alloc(void) {
     return app;
 }
 
+void notification_reload_settings(NotificationApp* app) {
+    if(!app) return;
+    // Mirrors notification_srv()'s own post-mount retry below -- safe to run
+    // again: notification_load_settings() only overwrites app->settings on a
+    // successful read, so this is a no-op if that retry already won.
+    if(notification_load_settings(app)) {
+        notification_apply_led_color(app);
+        notification_apply_ui_color(app);
+        notification_message(app, &sequence_display_backlight_on);
+        if(app->settings.night_shift != 1.0f) {
+            night_shift_timer_start(app);
+        } else {
+            night_shift_timer_stop(app);
+        }
+    }
+}
+
 int32_t notification_srv(void* p) {
     UNUSED(p);
 

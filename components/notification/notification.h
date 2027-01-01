@@ -94,6 +94,18 @@ void notification_message_block(NotificationApp* app, const NotificationSequence
  *  timer. Wake-mode locks are respected. */
 void notification_display_dim(NotificationApp* app);
 
+/** Re-read settings (backlight/dim timeout, colors, night shift, etc.) from
+ * storage and re-apply them. notification_srv() already does this itself
+ * once Storage/SD is confirmed up (it has to: its own first load, inside
+ * notification_app_alloc(), runs before Storage's service thread has even
+ * started, the same race furi_hal_rtc_init() has for locale settings -- see
+ * that fix's comment in main/app_main.c). This is called a second time from
+ * that same, independently-confirmed "Storage is definitely ready" point in
+ * app_main.c as a belt-and-suspenders guarantee, since it's cheap and
+ * idempotent if notification_srv's own retry already succeeded. No-op if
+ * loading finds nothing newer than what's already applied. */
+void notification_reload_settings(NotificationApp* app);
+
 /**
  * @brief Send internal (apply to permanent layer) notification message. Think twice before use.
  *
