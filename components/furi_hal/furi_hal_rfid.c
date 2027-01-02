@@ -27,7 +27,34 @@
 
 #include <driver/uart.h>
 #include <driver/gpio.h>
+#include <driver/ledc.h>
 #include <esp_rom_sys.h>
+
+/* ---- RFID write/raw-read carrier (T5577/EM4305 programming) ----
+ * t5577.c/em4305.c (stock, unmodified) drive a 125 kHz field directly via
+ * furi_hal_rfid_tim_read_start/pause/continue/stop -- on a real Flipper this
+ * is a hardware timer channel that free-runs independent of the CPU while
+ * the calling thread busy-waits (even with interrupts masked) between
+ * pause/continue calls to shape the on/off gaps that program the tag.
+ * We reproduce that with the ESP32's LEDC PWM peripheral instead of a
+ * software bit-bang thread: once configured, LEDC's own hardware counter
+ * keeps oscillating the coil GPIO with no CPU/task involvement at all, so
+ * it isn't affected by t5577_write()'s FURI_CRITICAL_ENTER() section the
+ * way a second FreeRTOS task would be. 1-bit duty resolution is used
+ * deliberately: with only two duty levels (0 and the single nonzero step),
+ * that nonzero duty is exactly half the period, giving a clean 50% square
+ * wave with the least constraint on which frequencies/dividers the clock
+ * hardware can hit. Pause/continue just flip the duty register (a plain
+ * MMIO write) between 0 (muted/gap) and 1 (oscillating/field on). */
+#define RFID_CARRIER_LEDC_TIMER   LEDC_TIMER_2
+#define RFID_CARRIER_LEDC_CHANNEL LEDC_CHANNEL_2
+#define RFID_CARRIER_LEDC_SPEED   LEDC_LOW_SPEED_MODE
+#define RFID_CARRIER_LEDC_RES     LEDC_TIMER_1_BIT
+#define RFID_CARRIER_LEDC_DUTY_ON 1u /* the only nonzero value at 1-bit res == 50% */
+
+static bool s_carrier_configured = false;
+static bool s_carrier_running = false;
+static gpio_num_t s_carrier_gpio = -1;
 
 /* ---- RDM6300 protocol constants ---- */
 #define RDM_BAUD        9600
@@ -482,6 +509,11 @@ void furi_hal_rfid_init(void) {
 }
 
 void furi_hal_rfid_pins_reset(void) {
+    if(s_carrier_configured) {
+        ledc_set_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL, 0);
+        ledc_update_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL);
+        gpio_set_level(s_carrier_gpio, 0);
+    }
 }
 
 void furi_hal_rfid_pin_pull_release(void) {
@@ -490,19 +522,80 @@ void furi_hal_rfid_pin_pull_release(void) {
 void furi_hal_rfid_pin_pull_pulldown(void) {
 }
 
+/* Used only by T5577/EM4305 write (to blind-program a tag with a gapped
+ * 125 kHz field) and by the raw analog read worker (which this port can't
+ * use anyway, since there's no comparator/field-detect hardware -- see
+ * furi_hal_rfid_is_emulate_supported()'s doc comment). Reuses the same
+ * coil GPIO configured for Emulate: both need an external coil driven
+ * through a transistor, wired to the same pin. */
 void furi_hal_rfid_tim_read_start(float freq, float duty_cycle) {
-    (void)freq;
-    (void)duty_cycle;
-    /* RDM6300 generates its own 125 kHz field — nothing to do */
+    (void)duty_cycle; /* fixed 50% by construction, see the LEDC comment above */
+    rfid_load_settings();
+    if(rfid_coil_gpio == FURI_HAL_RFID_GPIO_UNSET) {
+        FURI_LOG_W(
+            TAG,
+            "RFID write requested but no coil GPIO is configured "
+            "(Settings > RFID, needs an external coil + driver transistor wired up)");
+        return;
+    }
+
+    const gpio_num_t gpio = (gpio_num_t)rfid_coil_gpio;
+    if(!s_carrier_configured || s_carrier_gpio != gpio) {
+        const ledc_timer_config_t timer_conf = {
+            .speed_mode = RFID_CARRIER_LEDC_SPEED,
+            .duty_resolution = RFID_CARRIER_LEDC_RES,
+            .timer_num = RFID_CARRIER_LEDC_TIMER,
+            .freq_hz = (uint32_t)freq,
+            .clk_cfg = LEDC_AUTO_CLK,
+        };
+        if(ledc_timer_config(&timer_conf) != ESP_OK) {
+            FURI_LOG_E(TAG, "Failed to configure RFID carrier LEDC timer");
+            return;
+        }
+
+        const ledc_channel_config_t channel_conf = {
+            .gpio_num = gpio,
+            .speed_mode = RFID_CARRIER_LEDC_SPEED,
+            .channel = RFID_CARRIER_LEDC_CHANNEL,
+            .timer_sel = RFID_CARRIER_LEDC_TIMER,
+            .duty = 0,
+            .hpoint = 0,
+            .intr_type = LEDC_INTR_DISABLE,
+        };
+        if(ledc_channel_config(&channel_conf) != ESP_OK) {
+            FURI_LOG_E(TAG, "Failed to configure RFID carrier LEDC channel");
+            return;
+        }
+
+        s_carrier_configured = true;
+        s_carrier_gpio = gpio;
+    } else {
+        ledc_set_freq(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_TIMER, (uint32_t)freq);
+    }
+
+    ledc_set_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL, RFID_CARRIER_LEDC_DUTY_ON);
+    ledc_update_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL);
+    s_carrier_running = true;
 }
 
 void furi_hal_rfid_tim_read_pause(void) {
+    if(!s_carrier_running) return;
+    ledc_set_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL, 0);
+    ledc_update_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL);
 }
 
 void furi_hal_rfid_tim_read_continue(void) {
+    if(!s_carrier_configured) return;
+    ledc_set_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL, RFID_CARRIER_LEDC_DUTY_ON);
+    ledc_update_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL);
 }
 
 void furi_hal_rfid_tim_read_stop(void) {
+    if(!s_carrier_configured) return;
+    ledc_set_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL, 0);
+    ledc_update_duty(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL);
+    ledc_stop(RFID_CARRIER_LEDC_SPEED, RFID_CARRIER_LEDC_CHANNEL, 0);
+    s_carrier_running = false;
 }
 
 void furi_hal_rfid_tim_read_capture_start(
@@ -604,8 +697,19 @@ bool furi_hal_rfid_field_is_present(uint32_t* frequency) {
     return false;
 }
 
+/* Write (T5577/EM4305 programming) only needs the same coil GPIO as
+ * Emulate -- see furi_hal_rfid_tim_read_start()'s doc comment, which
+ * reuses it to blind-program a tag via a gapped LEDC-generated field.
+ * So this now tracks the same setting as furi_hal_rfid_is_emulate_supported()
+ * rather than always being true; the two are kept as separate named
+ * functions (not simply `!is_emulate_supported()`/one alias) since the
+ * lfrfid scenes gate Emulate and Write independently, and that stays
+ * correct if a future board ever supports one without the other (e.g. a
+ * comparator-only addition that could enable a real analog Read/Write
+ * path without touching Emulate). */
 bool furi_hal_rfid_is_read_only(void) {
-    return true;
+    rfid_load_settings();
+    return rfid_coil_gpio == FURI_HAL_RFID_GPIO_UNSET;
 }
 
 #else /* !BOARD_HAS_RFID */

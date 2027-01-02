@@ -19,9 +19,11 @@ void lfrfid_scene_read_key_menu_on_enter(void* context) {
 
     submenu_add_item(
         submenu, "Save", SubmenuIndexSave, lfrfid_scene_read_key_menu_submenu_callback, app);
-    // Emulate only needs a coil GPIO configured (furi_hal_rfid_is_emulate_supported());
-    // Write still needs comparator/field-detect hardware support that isn't
-    // implemented, so it stays gated on furi_hal_rfid_is_read_only() alone.
+    // Emulate and Write are gated by separate named checks
+    // (furi_hal_rfid_is_emulate_supported() / furi_hal_rfid_is_read_only())
+    // even though both currently just track the same "TX Coil GPIO" setting
+    // -- see their doc comments in furi_hal_rfid.h for why they're kept
+    // distinct rather than merged into one.
     if(furi_hal_rfid_is_emulate_supported()) {
         submenu_add_item(
             submenu,

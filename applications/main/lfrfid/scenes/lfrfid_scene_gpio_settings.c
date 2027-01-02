@@ -76,13 +76,13 @@ void lfrfid_scene_gpio_settings_on_enter(void* context) {
     variable_item_set_current_value_text(
         item, furi_hal_infrared_gpio_label(current_gpio));
 
-    // Emulate is off (and Write stays off separately regardless) until a
-    // coil GPIO is picked here -- needs an external coil wired through a
-    // driver transistor to this pin, not a bare wire.
+    // Emulate and Write are both off until a coil GPIO is picked here --
+    // needs an external coil wired through a driver transistor to this
+    // pin, not a bare wire.
     const uint8_t current_coil_gpio = furi_hal_rfid_get_coil_gpio();
     VariableItem* coil_item = variable_item_list_add(
         app->variable_item_list,
-        "Emulate Coil GPIO",
+        "TX Coil GPIO",
         count + 1,
         lfrfid_scene_gpio_settings_coil_changed,
         app);

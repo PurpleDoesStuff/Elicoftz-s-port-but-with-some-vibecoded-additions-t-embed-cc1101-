@@ -21,11 +21,11 @@ void lfrfid_scene_saved_key_menu_on_enter(void* context) {
     LfRfid* app = context;
     Submenu* submenu = app->submenu;
 
-    // Emulate and Write/Write-and-set-password are gated separately: Emulate
-    // only needs a coil GPIO configured (see furi_hal_rfid_is_emulate_supported()),
-    // while Write still needs comparator/field-detect hardware support that
-    // isn't implemented, so it stays hidden via furi_hal_rfid_is_read_only()
-    // even once a coil is wired up for Emulate.
+    // Emulate and Write/Write-and-set-password are gated by separate named
+    // checks (furi_hal_rfid_is_emulate_supported() / furi_hal_rfid_is_read_only())
+    // even though both currently just track the same "TX Coil GPIO" setting
+    // -- see their doc comments in furi_hal_rfid.h for why they're kept
+    // distinct rather than merged into one.
     if(furi_hal_rfid_is_emulate_supported()) {
         submenu_add_item(
             submenu,
