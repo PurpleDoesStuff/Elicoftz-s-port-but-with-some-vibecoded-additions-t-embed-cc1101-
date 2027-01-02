@@ -19,13 +19,18 @@ void lfrfid_scene_read_key_menu_on_enter(void* context) {
 
     submenu_add_item(
         submenu, "Save", SubmenuIndexSave, lfrfid_scene_read_key_menu_submenu_callback, app);
-    if(!furi_hal_rfid_is_read_only()) {
+    // Emulate only needs a coil GPIO configured (furi_hal_rfid_is_emulate_supported());
+    // Write still needs comparator/field-detect hardware support that isn't
+    // implemented, so it stays gated on furi_hal_rfid_is_read_only() alone.
+    if(furi_hal_rfid_is_emulate_supported()) {
         submenu_add_item(
             submenu,
             "Emulate",
             SubmenuIndexEmulate,
             lfrfid_scene_read_key_menu_submenu_callback,
             app);
+    }
+    if(!furi_hal_rfid_is_read_only()) {
         submenu_add_item(
             submenu, "Write", SubmenuIndexWrite, lfrfid_scene_read_key_menu_submenu_callback, app);
     }
@@ -50,7 +55,7 @@ bool lfrfid_scene_read_key_menu_on_event(void* context, SceneManagerEvent event)
             scene_manager_next_scene(app->scene_manager, LfRfidSceneWrite);
             consumed = true;
         } else if(
-            !furi_hal_rfid_is_read_only() && event.event == SubmenuIndexEmulate) {
+            furi_hal_rfid_is_emulate_supported() && event.event == SubmenuIndexEmulate) {
             scene_manager_next_scene(app->scene_manager, LfRfidSceneEmulate);
             dolphin_deed(DolphinDeedRfidEmulate);
             consumed = true;

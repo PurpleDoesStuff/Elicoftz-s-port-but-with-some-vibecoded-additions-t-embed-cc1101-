@@ -27,6 +27,7 @@
 
 #include <driver/uart.h>
 #include <driver/gpio.h>
+#include <esp_rom_sys.h>
 
 /* ---- RDM6300 protocol constants ---- */
 #define RDM_BAUD        9600
@@ -43,12 +44,17 @@
  * GPIO 43/44 are excluded because this board also assigns them to NRF24 CE/CSN. */
 #define RFID_PIN_SETTINGS_PATH    "/ext/lfrfid/.rfid_pins"
 #define RFID_PIN_SETTINGS_MAGIC   (0x52)
-#define RFID_PIN_SETTINGS_VERSION (1)
+/* v2 adds coil_gpio. saved_struct_load() already rejects a mismatched
+ * version and falls back to defaults (rx_gpio default, coil unset), so a
+ * v1 settings file from before this just resets the (until now
+ * nonexistent) coil pin rather than needing an explicit migration. */
+#define RFID_PIN_SETTINGS_VERSION (2)
 #define RFID_RX_GPIO_DEFAULT      1
 #define RFID_MAX_SELECTABLE_GPIOS 32
 
 typedef struct {
     uint8_t rx_gpio;
+    uint8_t coil_gpio;
 } RfidPinSettings;
 
 /* ---- State ---- */
@@ -57,8 +63,22 @@ static void* s_capture_ctx = NULL;
 static volatile bool s_reading = false;
 static FuriThread* s_reader_thread = NULL;
 static uint8_t rfid_rx_gpio = RFID_RX_GPIO_DEFAULT;
+static uint8_t rfid_coil_gpio = FURI_HAL_RFID_GPIO_UNSET;
 static uint8_t rfid_selectable_gpio_numbers[RFID_MAX_SELECTABLE_GPIOS];
 static bool rfid_settings_loaded = false;
+
+/* ---- Emulate state ---- */
+typedef struct {
+    uint32_t* duration;
+    uint32_t* pulse;
+    size_t length;
+    FuriHalRfidDMACallback callback;
+    void* context;
+} RfidEmulateCtx;
+
+static volatile bool s_emulating = false;
+static FuriThread* s_emulate_thread = NULL;
+static RfidEmulateCtx s_emulate_ctx;
 
 /* ---- Helpers ---- */
 
@@ -83,7 +103,10 @@ static void rfid_load_settings(void) {
     if(rfid_settings_loaded) return;
     rfid_settings_loaded = true;
 
-    RfidPinSettings settings = {.rx_gpio = RFID_RX_GPIO_DEFAULT};
+    RfidPinSettings settings = {
+        .rx_gpio = RFID_RX_GPIO_DEFAULT,
+        .coil_gpio = FURI_HAL_RFID_GPIO_UNSET,
+    };
     if(saved_struct_load(
            RFID_PIN_SETTINGS_PATH,
            &settings,
@@ -95,18 +118,24 @@ static void rfid_load_settings(void) {
         } else {
             FURI_LOG_W(TAG, "Ignoring invalid RFID RX GPIO setting");
         }
+        if(settings.coil_gpio == FURI_HAL_RFID_GPIO_UNSET ||
+           rfid_gpio_is_selectable(settings.coil_gpio)) {
+            rfid_coil_gpio = settings.coil_gpio;
+        } else {
+            FURI_LOG_W(TAG, "Ignoring invalid RFID coil GPIO setting");
+        }
     }
 }
 
 static bool rfid_save_settings(void) {
-    const RfidPinSettings settings = {.rx_gpio = rfid_rx_gpio};
+    const RfidPinSettings settings = {.rx_gpio = rfid_rx_gpio, .coil_gpio = rfid_coil_gpio};
     if(!saved_struct_save(
            RFID_PIN_SETTINGS_PATH,
            &settings,
            sizeof(settings),
            RFID_PIN_SETTINGS_MAGIC,
            RFID_PIN_SETTINGS_VERSION)) {
-        FURI_LOG_E(TAG, "Failed to save RFID RX GPIO setting");
+        FURI_LOG_E(TAG, "Failed to save RFID GPIO settings");
         return false;
     }
 
@@ -147,6 +176,31 @@ bool furi_hal_rfid_set_rx_gpio(uint8_t gpio) {
     }
 
     return true;
+}
+
+uint8_t furi_hal_rfid_get_coil_gpio(void) {
+    rfid_load_settings();
+    return rfid_coil_gpio;
+}
+
+bool furi_hal_rfid_set_coil_gpio(uint8_t gpio) {
+    rfid_load_settings();
+    if(s_emulating) return false;
+    if(gpio != FURI_HAL_RFID_GPIO_UNSET && !rfid_gpio_is_selectable(gpio)) return false;
+
+    const uint8_t previous_gpio = rfid_coil_gpio;
+    rfid_coil_gpio = gpio;
+    if(!rfid_save_settings()) {
+        rfid_coil_gpio = previous_gpio;
+        return false;
+    }
+
+    return true;
+}
+
+bool furi_hal_rfid_is_emulate_supported(void) {
+    rfid_load_settings();
+    return rfid_coil_gpio != FURI_HAL_RFID_GPIO_UNSET;
 }
 
 static uint8_t hex_char_to_nibble(char c) {
@@ -354,6 +408,73 @@ static int32_t rfid_reader_thread(void* arg) {
     return 0;
 }
 
+/**
+ * Software emulate: bit-bangs rfid_coil_gpio to drive an external coil
+ * (through a driver transistor -- this GPIO alone cannot source the current
+ * a coil needs) in place of the real hardware timer+DMA a real Flipper uses.
+ *
+ * Mirrors that DMA's circular double-buffer behaviour exactly, since
+ * lfrfid_worker_modes.c's emulate loop (stock, unmodified) is written
+ * against that contract: duration[]/pulse[] is `length` entries, looped
+ * forever; the callback fires with half=true once the first length/2
+ * entries have been played out (so the worker can safely refill them while
+ * this thread is now playing the second half) and half=false once the full
+ * buffer wraps back to index 0 (so the worker can refill the second half
+ * while this thread replays the first).
+ *
+ * duration[i]/pulse[i] are microsecond counts (one off from the real DMA's
+ * raw timer-tick convention -- protocol_dict_encoder_yield()'s values are
+ * microseconds everywhere else in this codebase, and the worker's `- 1`
+ * adjustment is undone below). Software busy-wait timing via
+ * esp_rom_delay_us() is coarser than a real hardware timer, but EM4100's
+ * ~256/512us half-bit windows have enough margin for this to work.
+ */
+static int32_t rfid_emulate_thread(void* arg) {
+    UNUSED(arg);
+    const gpio_num_t coil_gpio = (gpio_num_t)rfid_coil_gpio;
+
+    gpio_config_t io_conf = {
+        .pin_bit_mask = 1ULL << coil_gpio,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io_conf);
+    gpio_set_level(coil_gpio, 0);
+
+    const size_t length = s_emulate_ctx.length;
+    const size_t half = length / 2;
+    size_t i = 0;
+
+    while(s_emulating && length > 0) {
+        uint32_t duration = s_emulate_ctx.duration[i] + 1; /* undo worker's -1 */
+        uint32_t pulse = s_emulate_ctx.pulse[i];
+        if(pulse > duration) pulse = duration;
+
+        if(pulse > 0) {
+            gpio_set_level(coil_gpio, 1);
+            esp_rom_delay_us(pulse);
+        }
+        if(duration > pulse) {
+            gpio_set_level(coil_gpio, 0);
+            esp_rom_delay_us(duration - pulse);
+        }
+
+        i++;
+        if(half > 0 && i == half) {
+            if(s_emulate_ctx.callback) s_emulate_ctx.callback(true, s_emulate_ctx.context);
+        }
+        if(i >= length) {
+            i = 0;
+            if(s_emulate_ctx.callback) s_emulate_ctx.callback(false, s_emulate_ctx.context);
+        }
+    }
+
+    gpio_set_level(coil_gpio, 0);
+    return 0;
+}
+
 /* ---- HAL API ---- */
 
 void furi_hal_rfid_init(void) {
@@ -420,15 +541,37 @@ void furi_hal_rfid_tim_emulate_dma_start(
     size_t length,
     FuriHalRfidDMACallback callback,
     void* context) {
-    (void)duration;
-    (void)pulse;
-    (void)length;
-    (void)callback;
-    (void)context;
-    FURI_LOG_W(TAG, "RFID emulation not supported (RDM6300 is read-only)");
+    rfid_load_settings();
+    if(rfid_coil_gpio == FURI_HAL_RFID_GPIO_UNSET) {
+        FURI_LOG_W(
+            TAG,
+            "RFID emulate requested but no coil GPIO is configured "
+            "(Settings > RFID, needs an external coil + driver transistor wired up)");
+        return;
+    }
+    if(s_emulating) return;
+
+    s_emulate_ctx.duration = duration;
+    s_emulate_ctx.pulse = pulse;
+    s_emulate_ctx.length = length;
+    s_emulate_ctx.callback = callback;
+    s_emulate_ctx.context = context;
+    s_emulating = true;
+
+    s_emulate_thread = furi_thread_alloc_ex("RfidEmulate", 2048, rfid_emulate_thread, NULL);
+    furi_thread_set_priority(s_emulate_thread, FuriThreadPriorityHigh);
+    furi_thread_start(s_emulate_thread);
 }
 
 void furi_hal_rfid_tim_emulate_dma_stop(void) {
+    if(!s_emulating) return;
+
+    s_emulating = false;
+    if(s_emulate_thread) {
+        furi_thread_join(s_emulate_thread);
+        furi_thread_free(s_emulate_thread);
+        s_emulate_thread = NULL;
+    }
 }
 
 void furi_hal_rfid_set_read_period(uint32_t period) {
@@ -500,5 +643,11 @@ bool furi_hal_rfid_set_rx_gpio(uint8_t gpio) {
     (void)gpio;
     return false;
 }
+uint8_t furi_hal_rfid_get_coil_gpio(void) { return FURI_HAL_RFID_GPIO_UNSET; }
+bool furi_hal_rfid_set_coil_gpio(uint8_t gpio) {
+    (void)gpio;
+    return false;
+}
+bool furi_hal_rfid_is_emulate_supported(void) { return false; }
 
 #endif /* BOARD_HAS_RFID */

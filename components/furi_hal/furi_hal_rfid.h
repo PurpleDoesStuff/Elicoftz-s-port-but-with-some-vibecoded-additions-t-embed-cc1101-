@@ -109,6 +109,26 @@ const uint8_t* furi_hal_rfid_selectable_gpios(size_t* count);
 uint8_t furi_hal_rfid_get_rx_gpio(void);
 bool furi_hal_rfid_set_rx_gpio(uint8_t gpio);
 
+/** Sentinel for furi_hal_rfid_get_coil_gpio()/furi_hal_rfid_set_coil_gpio():
+ * no emulate coil GPIO is configured. */
+#define FURI_HAL_RFID_GPIO_UNSET 0xFFu
+
+/** Get or change the GPIO driving an external 125 kHz emulate coil (through
+ * a driver transistor -- this pin is not strong enough on its own to drive a
+ * coil directly). FURI_HAL_RFID_GPIO_UNSET means no coil is configured, which
+ * is the default: emulate stays unsupported until a pin is set here. */
+uint8_t furi_hal_rfid_get_coil_gpio(void);
+bool furi_hal_rfid_set_coil_gpio(uint8_t gpio);
+
+/** True once a coil GPIO is configured via furi_hal_rfid_set_coil_gpio() --
+ * i.e. furi_hal_rfid_tim_emulate_dma_start() will actually drive a signal
+ * instead of silently doing nothing. Deliberately separate from
+ * furi_hal_rfid_is_read_only(): that one also gates Write/Write+password in
+ * the lfrfid UI, which still need real comparator/field-detect hardware
+ * support this HAL doesn't implement yet -- so it stays true (Write hidden)
+ * even once emulate is wired up and working. */
+bool furi_hal_rfid_is_emulate_supported(void);
+
 #ifdef __cplusplus
 }
 #endif
